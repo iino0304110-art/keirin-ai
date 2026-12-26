@@ -2,25 +2,31 @@ name: fetch-results
 on:
   workflow_dispatch:
     inputs:
-      venue:
-        default: "74"
-      date:
-        default: "2023-02-02"
+      start:
+        description: "開始日 例 2026-12-01 (空なら昨日)"
+        default: ""
+      end:
+        description: "終了日 例 2026-12-25 (空なら開始日のみ)"
+        default: ""
+  schedule:
+    - cron: "0 20 * * *"
 permissions:
   contents: write
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pandas lxml
-      - run: python fetch_results.py ${{ inputs.venue }} ${{ inputs.date }}
+      - run: pip install pandas lxml requests
+      - run: python fetch_results.py "${{ inputs.start }}" "${{ inputs.end }}"
       - run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add data
           git commit -m "add results" || echo "no changes"
+          git pull --rebase || true
           git push
