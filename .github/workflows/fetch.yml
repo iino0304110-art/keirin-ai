@@ -1,0 +1,26 @@
+name: fetch-results
+on:
+  workflow_dispatch:
+    inputs:
+      venue:
+        default: "74"
+      date:
+        default: "2023-02-02"
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas lxml
+      - run: python fetch_results.py ${{ inputs.venue }} ${{ inputs.date }}
+      - run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add data
+          git commit -m "add results" || echo "no changes"
+          git push
