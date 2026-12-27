@@ -1,0 +1,16 @@
+train rows 153265 / test rows 39717 / rows with line 182215
+v3 features top3: AUC 0.7517 logloss 0.5762 hit 0.6164
+v4 +line top3: AUC 0.7766 logloss 0.5547 hit 0.6413
+win model: AUC 0.8279 favorite win rate 0.4457
+payout races loaded 25982
+backtest races 5281
+3連単 top10 (100yen each)
+  coverage>=0.064 (top 100%): races 5281 ROI 0.762 hit 0.329 expected 0.471
+  coverage>=0.453 (top 50%): races 2641 ROI 0.712 hit 0.428 expected 0.618
+  coverage>=0.590 (top 25%): races 1321 ROI 0.693 hit 0.516 expected 0.719
+  coverage>=0.730 (top 10%): races 529 ROI 0.731 hit 0.611 expected 0.820
+3連複 top5 (100yen each)
+  coverage>=0.165 (top 100%): races 5281 ROI 0.745 hit 0.527 expected 0.714
+  coverage>=0.727 (top 50%): races 2641 ROI 0.719 hit 0.635 expected 0.839
+  coverage>=0.832 (top 25%): races 1321 ROI 0.708 hit 0.729 expected 0.898
+  coverage>=0.908 (top 10%): races 529 ROI 0.683 hit 0.783 expected 0.944
