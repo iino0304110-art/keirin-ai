@@ -11,5 +11,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pandas requests lxml
-     - run: python explore_payout.py "11" "2026-04-09"
-
+      - run: python explore_payout.py "11" "2026-04-09"
