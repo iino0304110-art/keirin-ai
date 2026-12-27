@@ -4,16 +4,31 @@ import time
 import requests
 
 BASE = "https://keirin.jp/pc/json"
-HEAD = {"User-Agent": "keirin-ai/0.1 (personal use)"}
 
 
 def get(type_, **params):
-    r = requests.get(BASE, params={"type": type_, **params}, headers=HEAD, timeout=30)
+    r = requests.get(
+        BASE,
+        params={"type": type_, **params},
+        headers={
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "ja-JP,ja;q=0.9",
+        },
+        timeout=30,
+    )
     print("==", type_, "status", r.status_code)
+    print("final url:", r.url)
+    print("content-type:", r.headers.get("Content-Type"))
+    print("length:", len(r.text))
+    print("body head:", r.text[:300].replace("\n", " "))
     time.sleep(1.5)
     if r.status_code != 200:
         return None
-    return r.json()
+    try:
+        return r.json()
+    except ValueError:
+        return None
 
 
 def shape(o, depth=0, maxdepth=3):
