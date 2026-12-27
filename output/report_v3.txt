@@ -1,0 +1,24 @@
+train rows 153265 / test rows 39155 / races 27094
+v2_full: AUC 0.7502 logloss 0.5776 top3 hit 0.6142
+v3_full: AUC 0.7520 logloss 0.5757 top3 hit 0.6172
+importance (AUC drop):
+  df_elo_f: 0.1452
+  num: 0.0088
+  grade: 0.0078
+  nr: 0.0045
+  mate_elo: 0.0018
+  race_B: 0.0018
+  rk_elo_f: 0.0015
+  df_r_top3: 0.0013
+  rk_r_isB: 0.0011
+  df_r_isNige: 0.0009
+  is_front: 0.0008
+  df_elo: 0.0008
+  rk_r_isNige: 0.0008
+  rk_elo: 0.0007
+  r_isS: 0.0007
+  df_r_isB: 0.0006
+  v_top3: 0.0005
+  df_agari10: 0.0005
+  r_isSashi: 0.0004
+  mate_top3: 0.0004
