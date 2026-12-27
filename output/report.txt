@@ -1,0 +1,20 @@
+files: 2760  rows: 192724  races: 27094
+train: ~2026-10-13 未満 (153506 rows)  test: 2026-10-13 以降 (39218 rows)
+AUC: 0.6934
+logloss: 0.6159
+base rate (3着以内の割合): 0.4094
+AI上位3人の的中率: 0.5774
+直近平均着順だけで上位3人の的中率: 0.5684
+
+feature importance:
+  pref: 1919
+  agari10: 1035
+  avg_rank10: 979
+  n_past: 906
+  top3_30: 890
+  car: 832
+  kibetsu: 690
+  age: 548
+  cls: 474
+  field: 409
+  top3_10: 318
