@@ -1,0 +1,5 @@
+train rows 153265 / test rows 39155 / races 27094
+recent5 only top3 hit: 0.5523
+elo only top3 hit: 0.6064
+base: AUC 0.6905 logloss 0.6186 top3 hit 0.5733
+full: AUC 0.7499 logloss 0.5779 top3 hit 0.6151
