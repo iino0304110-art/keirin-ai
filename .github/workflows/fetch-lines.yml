@@ -1,0 +1,31 @@
+name: fetch-lines
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "開始日 例 2026-04-09"
+        default: "2026-04-09"
+      end:
+        description: "終了日 例 2026-04-09"
+        default: "2026-04-09"
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas requests lxml
+      - run: python fetch_lines.py "${{ inputs.start }}" "${{ inputs.end }}"
+      - if: always()
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add lines payouts
+          git commit -m "add lines and payouts" || echo "no changes"
+          git pull --rebase
+          git push
