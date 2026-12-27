@@ -1,0 +1,32 @@
+name: fetch-cards
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "開始日 例 2026-12-20"
+        default: ""
+      end:
+        description: "終了日 例 2026-12-25"
+        default: ""
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas lxml requests
+      - run: python fetch_cards.py "${{ inputs.start }}" "${{ inputs.end }}"
+        timeout-minutes: 320
+      - if: always()
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add cards
+          git commit -m "add cards" || echo "no changes"
+          git pull --rebase || true
+          git push
