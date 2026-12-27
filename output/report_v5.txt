@@ -1,0 +1,25 @@
+fit rows 130032 / cal start 2026-08-29 / test start 2026-10-13
+win AUC on test 0.8262
+usable races 8481
+alpha 0.5: cal mean log p(actual trifecta) -4.6735
+alpha 0.6: cal mean log p(actual trifecta) -4.6302
+alpha 0.7: cal mean log p(actual trifecta) -4.6141
+alpha 0.8: cal mean log p(actual trifecta) -4.6223
+alpha 0.9: cal mean log p(actual trifecta) -4.6521
+alpha 1.0: cal mean log p(actual trifecta) -4.7012
+alpha 1.1: cal mean log p(actual trifecta) -4.7671
+best alpha 0.7 (cal races 3233, test races 5248)
+test alpha=1 3連単: model -4.6813 market -3.9083 diff -0.7730 (se 0.0187) model>market 0.318 n 5248
+test alpha=1 3連複: model -3.0993 market -2.5258 diff -0.5735 (se 0.0161) model>market 0.360 n 5248
+test alpha=0.7 3連単: model -4.5878 market -3.9083 diff -0.6794 (se 0.0161) model>market 0.298 n 5248
+test alpha=0.7 3連複: model -2.9612 market -2.5258 diff -0.4354 (se 0.0126) model>market 0.343 n 5248
+3連単 top10 alpha=0.7
+  coverage>=0.048 (top 100%): races 5248 ROI 0.735 hit 0.314 expected 0.312
+  coverage>=0.291 (top 50%): races 2624 ROI 0.721 hit 0.405 expected 0.414
+  coverage>=0.387 (top 25%): races 1312 ROI 0.731 hit 0.497 expected 0.492
+  coverage>=0.492 (top 10%): races 525 ROI 0.812 hit 0.600 expected 0.582
+3連複 top5 alpha=0.7
+  coverage>=0.127 (top 100%): races 5248 ROI 0.759 hit 0.524 expected 0.560
+  coverage>=0.557 (top 50%): races 2624 ROI 0.736 hit 0.628 expected 0.677
+  coverage>=0.660 (top 25%): races 1312 ROI 0.712 hit 0.716 expected 0.747
+  coverage>=0.752 (top 10%): races 525 ROI 0.724 hit 0.785 expected 0.816
