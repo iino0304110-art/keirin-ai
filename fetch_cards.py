@@ -4,7 +4,7 @@ import os
 import re
 import sys
 import time
-from datetime import date, timedelta
+from datetime import date
 
 import pandas as pd
 import requests
@@ -19,6 +19,17 @@ COLS = [
 HEADERS = {"User-Agent": "Mozilla/5.0 (personal research)"}
 S = requests.Session()
 S.headers.update(HEADERS)
+DEBUG_DONE = [False]
+
+
+def debug(url, r, tables):
+    if DEBUG_DONE[0]:
+        return
+    DEBUG_DONE[0] = True
+    print("DEBUG url:", url, "status:", r.status_code, "len:", len(r.text))
+    print("DEBUG tables:", [t.shape for t in tables])
+    print("DEBUG has 選手名:", "選手名" in r.text, "/ has 周回予想:", "周回予想" in r.text)
+    print("DEBUG head:", r.text[:200].replace("\n", " "))
 
 
 def parse_line(html):
@@ -42,25 +53,49 @@ def parse_line(html):
     return "|".join(groups)
 
 
+def extract_rows(tables):
+    rows = []
+    for t in tables:
+        vals = t.astype(object).values.tolist()
+        name_idx = None
+        for v in vals:
+            for j, c in enumerate(v):
+                if str(c).strip() == "選手名":
+                    name_idx = j
+                    break
+            if name_idx is not None:
+                break
+        if name_idx is None or name_idx < 1:
+            continue
+        off = name_idx - 3
+        if off < 0:
+            continue
+        for v in vals:
+            if len(v) <= name_idx:
+                continue
+            car = pd.to_numeric(v[name_idx - 1], errors="coerce")
+            name = v[name_idx]
+            if pd.notna(car) and isinstance(name, str) and name.strip() != "選手名":
+                row = v[off:off + len(COLS)]
+                row = row + [None] * (len(COLS) - len(row))
+                rows.append(row)
+    return rows
+
+
 def fetch_card(venue, d, race):
     url = f"https://www.chariloto.com/keirin/athletes/{d}/{venue}/{race}"
     r = S.get(url, timeout=30)
     if r.status_code != 200:
+        debug(url, r, [])
         return None
     try:
         tables = pd.read_html(io.StringIO(r.text), header=None)
     except ValueError:
+        debug(url, r, [])
         return None
-    rows = []
-    for t in tables:
-        if t.shape[1] != len(COLS):
-            continue
-        for _, row in t.iterrows():
-            v = row.tolist()
-            car = pd.to_numeric(v[2], errors="coerce")
-            if pd.notna(car) and isinstance(v[3], str):
-                rows.append(v)
+    rows = extract_rows(tables)
     if not rows:
+        debug(url, r, tables)
         return None
     df = pd.DataFrame(rows, columns=COLS).drop_duplicates(subset=["車番"])
     df.insert(0, "line_pred", parse_line(r.text))
@@ -93,9 +128,12 @@ def main():
             except Exception as e:
                 print("error", venue, d, race, e)
                 df = None
-            if df is not None:
-                parts.append(df)
             time.sleep(1.0)
+            if df is None:
+                if race == 1:
+                    break
+                continue
+            parts.append(df)
         if parts:
             pd.concat(parts, ignore_index=True).to_csv(
                 out, index=False, encoding="utf-8-sig"
