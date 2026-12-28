@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>競輪AI 分析ツール</title>
+<style>
+body{font-family:-apple-system,sans-serif;margin:0;padding:12px;background:#111;color:#eee;font-size:15px}
+h1{font-size:20px;margin:0 0 8px}
+.note{font-size:12px;color:#fb7;margin-bottom:10px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+select,input{font-size:16px;background:#222;color:#eee;border:1px solid #555;border-radius:6px;padding:4px}
+.card{background:#1c1c1e;border-radius:10px;padding:10px;margin-bottom:14px}
+.head{font-weight:bold;font-size:17px}
+.sub{color:#9cf;font-size:13px;margin:4px 0}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:3px 4px;border-bottom:1px solid #333;text-align:left}
+.odds{width:70px}
+.hit{background:#14532d}
+.comment{background:#222;border-radius:6px;padding:6px;margin:6px 0;font-size:14px}
+.sum{margin:4px 0 10px;font-size:14px}
+.res{color:#fc6;font-size:14px}
+</style>
+</head>
+<body>
+<h1>競輪AI 分析ツール</h1>
+<div class="note">参考情報です。過去の検証では、モデルの確率は市場(オッズ)に劣り、回収率は払戻率(約75%)と同水準でした。買い目の判断の根拠にはしないでください。</div>
+<div class="bar">
+<label>日付 <select id="date"></select></label>
+<label>自信度 <span id="thv">39</span>%以上 <input type="range" id="th" min="0" max="80" value="39"></label>
+</div>
+<div id="list"></div>
+<script>
+const $=s=>document.querySelector(s);
+let races=[];
+const fmt=c=>c.join('-');
+const fmtF=c=>c.join('=');
+async function init(){
+  const idx=await (await fetch('data/index.json')).json();
+  const sel=$('#date');
+  idx.forEach(d=>{const o=document.createElement('option');o.value=d.date;o.textContent=d.date+' ('+d.n_conf+'/'+d.n+'R)';sel.appendChild(o)});
+  sel.onchange=load;
+  $('#th').oninput=()=>{$('#thv').textContent=$('#th').value;render()};
+  await load();
+}
+async function load(){
+  const d=$('#date').value;
+  const j=await (await fetch('data/'+d+'.json')).json();
+  races=j.races;render();
+}
+function getOdds(id,kind,i){return localStorage.getItem('o_'+id+'_'+kind+'_'+i)||''}
+function calc(r,kind){
+  const list=kind==='tan'?r.tan:r.fuku;
+  const cov=kind==='tan'?r.cov_tan:r.cov_fuku;
+  let s=0,ok=true;
+  list.forEach((x,i)=>{const o=parseFloat(getOdds(r.id,kind,i));if(o>0)s+=1/o;else ok=false});
+  const el=document.getElementById('sum_'+r.id+'_'+kind);
+  if(!el)return;
+  if(!ok||s===0){el.textContent='オッズ未入力(全部入れると合成オッズを表示)';return}
+  const comp=1/s;
+  el.textContent='合成オッズ '+comp.toFixed(2)+'倍 / 的中確率 '+(cov*100).toFixed(1)+'% / 期待値 '+(cov*comp*100).toFixed(0)+'%';
+}
+function combosHtml(r,kind){
+  const list=kind==='tan'?r.tan:r.fuku;
+  const res=r.result;
+  let rows=list.map((x,i)=>{
+    let hit=false;
+    if(res){hit=kind==='tan'?fmt(res.order)===fmt(x.c):fmtF(res.order.slice().sort((a,b)=>a-b))===fmtF(x.c)}
+    const name=kind==='tan'?fmt(x.c):fmtF(x.c);
+    return '<tr class="'+(hit?'hit':'')+'"><td>'+name+(hit?' ✔':'')+'</td><td>'+(x.p*100).toFixed(1)+'%</td><td><input class="odds" inputmode="decimal" placeholder="オッズ" data-id="'+r.id+'" data-kind="'+kind+'" data-i="'+i+'" value="'+getOdds(r.id,kind,i)+'"></td></tr>';
+  }).join('');
+  const title=kind==='tan'?'3連単 10点':'3連複 5点';
+  const cov=kind==='tan'?r.cov_tan:r.cov_fuku;
+  return '<h4>'+title+'(カバー率 '+(cov*100).toFixed(0)+'%)</h4><table><tr><th>買い目</th><th>確率</th><th>オッズ</th></tr>'+rows+'</table><div class="sum" id="sum_'+r.id+'_'+kind+'"></div>';
+}
+function render(){
+  const th=parseInt($('#th').value)/100;
+  const list=races.filter(r=>r.cov_tan>=th);
+  $('#list').innerHTML=list.length?'':'条件に合うレースがありません';
+  list.forEach(r=>{
+    const div=document.createElement('div');div.className='card';
+    const riders=r.riders.map(x=>'<tr><td>'+x.car+'</td><td>'+x.name+'</td><td>'+x.pref+'</td><td>'+x.grade+'</td><td>'+(x.line===null?'-':x.line+'-'+x.pos)+'</td><td>'+x.p+'%</td></tr>').join('');
+    let res='';
+    if(r.result){res='<div class="res">結果 '+fmt(r.result.order)+'(3連単 '+(r.result.tan_yen?r.result.tan_yen.toLocaleString()+'円':'-')+' / 3連複 '+(r.result.fuku_yen?r.result.fuku_yen.toLocaleString()+'円':'-')+')</div>'}
+    div.innerHTML='<div class="head">'+r.place_name+' '+r.rno+'R</div><div class="sub">自信度 '+(r.cov_tan*100).toFixed(0)+'% / 並び '+r.lines+'</div>'+res+
+      '<div class="comment">'+r.comment+'</div>'+
+      '<table><tr><th>車</th><th>選手</th><th>府県</th><th>級</th><th>ライン</th><th>1着確率</th></tr>'+riders+'</table>'+
+      combosHtml(r,'fuku')+combosHtml(r,'tan');
+    $('#list').appendChild(div);
+    calc(r,'tan');calc(r,'fuku');
+  });
+}
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(t.classList&&t.classList.contains('odds')){
+    localStorage.setItem('o_'+t.dataset.id+'_'+t.dataset.kind+'_'+t.dataset.i,t.value);
+    const r=races.find(x=>x.id===t.dataset.id);
+    if(r)calc(r,t.dataset.kind);
+  }
+});
+init();
+</script>
+</body>
+</html>
