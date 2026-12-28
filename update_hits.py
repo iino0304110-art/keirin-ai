@@ -77,10 +77,12 @@ def main(today):
         o = tuple(c for _, c in top)
         tan = {tuple(x["c"]) for x in race["tan"]}
         fuku = {tuple(sorted(x["c"])) for x in race["fuku"]}
+        hh = race.get("hh")
         new = {"order": list(o),
                "tan_yen": (pt.get(k) or {}).get(o),
                "fuku_yen": (pf.get(k) or {}).get(tuple(sorted(o))),
-               "hit_tan": o in tan, "hit_fuku": tuple(sorted(o)) in fuku}
+               "hit_tan": o in tan, "hit_fuku": tuple(sorted(o)) in fuku,
+               "hit_hh": bool(hh and o in {tuple(z["c"]) for z in hh["t"]})}
         if race.get("result") != new:
             race["result"] = new
             race["live"] = False
