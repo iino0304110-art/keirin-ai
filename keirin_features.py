@@ -121,6 +121,8 @@ df["isMakuri"] = km.eq("捲くり").astype(int)
 df["isSashi"] = km.eq("差し").astype(int)
 df["isMark"] = km.eq("マーク").astype(int)
 df["is_head"] = (df["pos"] == 1).astype(int)
+df["is_second"] = (df["pos"] == 2).astype(int)
+df["is_third"] = (df["pos"] == 3).astype(int)
 df["agari"] = num(df["上り"]) if "上り" in df.columns else np.nan
 df["agari_rel"] = df["agari"] - df.groupby("race")["agari"].transform("median")
 df["dt"] = pd.to_datetime(df["日付"])
@@ -216,6 +218,16 @@ df["line_rank"] = rg["line_elo_mean"].rank(ascending=False, method="dense")
 df["df_line_elo"] = df["line_elo_mean"] - rg["line_elo_mean"].transform("mean")
 df["is_solo"] = (df["line_size"] == 1).astype(int)
 
+df["line_B_sum"] = lg["r_isB"].transform("sum")
+df["line_nige_sum"] = lg["r_isNige"].transform("sum")
+df["line_elo_max"] = lg["elo"].transform("max")
+df["line_pref_same"] = df.groupby(["race", "line_no", "pref"])["rid"].transform("size") - 1
+_r1 = rg["line_elo_mean"].transform("max")
+_r2 = rg["line_elo_mean"].transform(
+    lambda s: np.sort(s.dropna().unique())[-2] if s.dropna().nunique() > 1 else np.nan)
+df["line_gap_best"] = np.where(df["line_elo_mean"] >= _r1 - 1e-9,
+                               df["line_elo_mean"] - _r2, df["line_elo_mean"] - _r1)
+
 df["age"] = num(df["年齢"])
 df["kibetsu"] = num(df["期別"])
 df["grade"] = df["級班"].astype("category").cat.codes
@@ -233,5 +245,7 @@ FULL3 = BASE + EXTRA2 + [c for c in EXTRA3 if c not in EXTRA2]
 LINE = [
     "line_no", "pos", "line_size", "lap_pos", "is_head", "is_solo", "n_lines", "r_isHead",
     "line_elo_mean", "line_top3_mean", "head_elo", "head_B", "gap_head", "line_rank", "df_line_elo",
+    "line_gap_best", "line_B_sum", "line_nige_sum", "line_elo_max", "line_pref_same",
+    "is_second", "is_third",
 ]
 FULL4 = FULL3 + LINE
