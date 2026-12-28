@@ -37,7 +37,7 @@ jobs:
 
       - name: Fetch payouts (today)
         continue-on-error: true
-        run: python fetch_payouts.py "$TODAY" "$TODAY"
+        run: python fetch_payouts_live.py "$TODAY"
 
       - name: Update hits
         run: python update_hits.py "$TODAY"
