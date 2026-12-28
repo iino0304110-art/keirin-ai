@@ -12,9 +12,12 @@ h2{font-size:15px;margin:0 0 6px}
 a{color:#6cd}
 select,input{font-size:14px}
 input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;border-radius:6px;padding:3px}
+input[type=text]{background:#111;color:#fff;border:1px solid #555;border-radius:6px;padding:3px}
+select{background:#111;color:#fff;border:1px solid #555;border-radius:6px;padding:3px}
 .box{background:#1f2229;border-radius:14px;padding:12px;margin:10px 0}
 .box.y{border:2px solid #d8e03a}
 .box.o{border:2px solid #e08a3a}
+.box.b{border:2px solid #2aa6c9}
 table{border-collapse:collapse;width:100%;margin:6px 0}
 th,td{border-bottom:1px solid #333;padding:5px;text-align:left;font-size:13px}
 th{color:#99a;font-weight:normal}
@@ -27,11 +30,32 @@ tr.pick,tr.pickh{cursor:pointer}
 .bar .bx i{display:block;height:12px;border-radius:4px;background:#2aa6c9}
 .bar.ln .bx i{background:#d8e03a}
 .bar .v{flex:0 0 42px;text-align:right}
+.ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0}
 </style>
 </head>
 <body>
 <h1>検証・設定</h1>
 <div><a href="index.html">← サイトに戻る</a></div>
+
+<div class="box">
+  <div class="ctl">集計する期間
+    <select id="vdays"><option value="14">直近14日</option><option value="30">直近30日</option><option value="60">直近60日</option></select>
+  </div>
+</div>
+
+<div class="box b">
+  <h2>3連単10点の中間だけを買う(金額を配分)</h2>
+  <div class="ctl">
+    除く上位 <input id="vtop" type="number" min="0" max="9" step="1">
+    除く下位 <input id="vbot" type="number" min="0" max="9" step="1">
+    総額 <input id="vtotal" type="number" min="100" step="100">円
+    配分 <select id="vmode"><option value="eq">均等</option><option value="list">上から指定</option></select>
+    <input id="vlist" type="text" style="width:190px">
+  </div>
+  <div class="cm" id="vinfo"></div>
+  <div class="cm">3連単10点は、確率の高い順に並べます。上位=確率が高い買い目、下位=確率が低い買い目です。「均等」は、総額を残った買い目に均等に分けます。「上から指定」は、右の欄に、上から順に金額を入れます(例: 400,300,300,200,200,100)。この場合、入れた金額の合計が、1レースの賭け金です。右の「10点均等」は、同じレースで、10点を100円ずつ買った場合です。カバー率は、3連単10点の確率の合計で、条件の下限です。緑の行は、中間の回収80%以上で、10R以上です。</div>
+  <div id="vtable" class="cm">読み込み中…</div>
+</div>
 
 <div class="box y">
   <h2>自信レースの条件</h2>
@@ -53,7 +77,7 @@ tr.pick,tr.pickh{cursor:pointer}
   <div id="imptable" class="cm">読み込み中…</div>
 </div>
 
-<div class="cm">検証は、直近の確定したレースで、学習に使っていない期間の予想です。条件を過去の結果で選ぶと、実際より良く見えるため、選んだ条件は、あとの日の結果で確かめてください。</div>
+<div class="cm">検証は、直近の確定したレースで、学習に使っていない期間の予想です。条件を過去の結果で選ぶと、実際より良く見えるため、選んだ条件は、あとの日の結果で確かめてください。1点あたりが100円で割り切れない場合の金額(例: 250円)は、シミュレーション上の計算です。実際の購入は、100円単位です。</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -61,7 +85,9 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp
 const PTS = {f: 5, t: 10};
 const TNAME = {f: "3連複5点", t: "3連単10点"};
 let INDEX = [], HIST = null;
-let CFG = Object.assign({type: "f", th: 0.5, hth2: 0.1}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
+const saved = JSON.parse(localStorage.getItem("cfg") || "null") || {};
+let CFG = Object.assign({type: "f", th: 0.5, hth2: 0.1}, saved);
+CFG.vk = Object.assign({top: 2, bot: 2, total: 1500, days: 30, mode: "list", list: "400,300,300,200,200,100"}, saved.vk || {});
 
 async function jget(u) {
   const r = await fetch(u + "?t=" + Date.now());
@@ -97,6 +123,33 @@ function aggFlow(rs) {
   });
   return {n, h, stake, pay};
 }
+function stakesOf(n) {
+  const v = CFG.vk;
+  if (v.mode === "list") {
+    const a = String(v.list).split(/[,、\s]+/).map(Number).filter(x => x > 0);
+    return Array.from({length: n}, (_, i) => a[i] || 0);
+  }
+  return Array(n).fill(v.total / n);
+}
+function aggMid(rs) {
+  const v = CFG.vk;
+  let n = 0, h = 0, stake = 0, pay = 0;
+  rs.forEach(r => {
+    if (!r.result || !r.tan) return;
+    const list = r.tan.slice(v.top, r.tan.length - v.bot);
+    if (!list.length) return;
+    const st = stakesOf(list.length);
+    const tot = st.reduce((a, b) => a + b, 0);
+    if (tot <= 0) return;
+    const o = r.result.order.join("-"), y = r.result.tan_yen;
+    const i = list.findIndex(z => z.c.join("-") === o);
+    const hit = i >= 0 && st[i] > 0;
+    if (hit && y == null) return;
+    n++; stake += tot;
+    if (hit) { h++; pay += y * st[i] / 100; }
+  });
+  return {n, h, stake, pay};
+}
 const pc = x => (x * 100).toFixed(0) + "%";
 
 function saveCfg() {
@@ -104,10 +157,40 @@ function saveCfg() {
   $("#ctype").value = CFG.type;
   $("#cth").value = CFG.th;
   $("#hth2").value = CFG.hth2;
+  $("#vtop").value = CFG.vk.top;
+  $("#vbot").value = CFG.vk.bot;
+  $("#vtotal").value = CFG.vk.total;
+  $("#vmode").value = CFG.vk.mode;
+  $("#vlist").value = CFG.vk.list;
+  $("#vdays").value = String(CFG.vk.days);
+}
+
+function renderMid() {
+  if (!HIST) return;
+  const v = CFG.vk;
+  const pts = Math.max(0, 10 - v.top - v.bot);
+  $("#vinfo").textContent = pts > 0
+    ? (v.mode === "list"
+      ? `10点のうち上位${v.top}・下位${v.bot}を除いた${pts}点に、上から ${v.list} 円で配分`
+      : `10点のうち上位${v.top}・下位${v.bot}を除いた${pts}点に、${v.total}円を均等に分配`)
+    : "除く点数が多すぎます";
+  if (pts <= 0) { $("#vtable").textContent = ""; return; }
+  let h = `<table><tr><th>カバー率</th><th>R</th><th>中間 的中</th><th>中間 回収</th><th>10点 的中</th><th>10点 回収</th></tr>`;
+  for (let th = 0; th <= 0.501; th += 0.05) {
+    const sel = HIST.filter(r => r.result && r.cov_tan >= th - 1e-9);
+    const a = aggMid(sel);
+    if (!a.n) continue;
+    const b = agg(sel, "t");
+    const roi = a.pay / a.stake;
+    const ok = roi >= 0.8 && a.n >= 10;
+    h += `<tr class="${ok ? "ok" : ""}"><td>${th === 0 ? "全レース" : Math.round(th * 100) + "%以上"}</td><td>${a.n}</td><td>${pc(a.h / a.n)}</td><td>${pc(roi)}</td><td>${b.n ? pc(b.h / b.n) : "-"}</td><td>${b.n ? pc(b.pay / b.stake) : "-"}</td></tr>`;
+  }
+  $("#vtable").innerHTML = h + "</table>";
 }
 
 function renderBT() {
   if (!HIST) return;
+  renderMid();
   const t = CFG.type;
   const days = new Set(HIST.map(r => r.id.slice(0, 10))).size;
   let h = `<div>対象 ${TNAME[t]} ／ 集計 直近${days}日 ${HIST.filter(r => r.result).length}R ／ 今の条件 ${Math.round(CFG.th * 100)}%以上</div>`;
@@ -136,7 +219,7 @@ function renderBT() {
 }
 
 async function loadHist() {
-  const ds = INDEX.filter(x => x.n_done > 0).slice(0, 30).map(x => x.date);
+  const ds = INDEX.filter(x => x.n_done > 0).slice(0, CFG.vk.days).map(x => x.date);
   const arr = await Promise.all(ds.map(d => jget("data/" + d + ".json").then(t => JSON.parse(t).races).catch(() => [])));
   HIST = arr.flat();
   renderBT();
@@ -164,6 +247,12 @@ document.addEventListener("click", e => {
 $("#ctype").onchange = e => { CFG.type = e.target.value; saveCfg(); renderBT(); };
 $("#cth").onchange = e => { CFG.th = parseFloat(e.target.value) || 0; saveCfg(); renderBT(); };
 $("#hth2").onchange = e => { CFG.hth2 = parseFloat(e.target.value) || 0; saveCfg(); renderBT(); };
+$("#vtop").onchange = e => { CFG.vk.top = Math.max(0, parseInt(e.target.value) || 0); saveCfg(); renderMid(); };
+$("#vbot").onchange = e => { CFG.vk.bot = Math.max(0, parseInt(e.target.value) || 0); saveCfg(); renderMid(); };
+$("#vtotal").onchange = e => { CFG.vk.total = Math.max(100, parseInt(e.target.value) || 1500); saveCfg(); renderMid(); };
+$("#vmode").onchange = e => { CFG.vk.mode = e.target.value; saveCfg(); renderMid(); };
+$("#vlist").onchange = e => { CFG.vk.list = e.target.value; saveCfg(); renderMid(); };
+$("#vdays").onchange = async e => { CFG.vk.days = parseInt(e.target.value) || 30; saveCfg(); HIST = null; await loadHist(); };
 
 async function init() {
   saveCfg();
