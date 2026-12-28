@@ -75,7 +75,7 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 <div class="row" id="venues"></div>
 <div class="row" id="tiles"></div>
 <div id="detail"></div>
-<div class="note">分析・シミュレーション用です。締切は発走の5分前で表示しています。的中率・回収率は、過去の結果での集計で、今後を保証しません。自信レースの条件は、検証・設定ページで変えられます。</div>
+<div class="note">分析・シミュレーション用です。締切は発走の5分前で表示しています。的中率・回収率は、過去の結果での集計で、今後を保証しません。自信レースと先頭同士レースの条件は、検証・設定ページで変えられます。</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -86,7 +86,7 @@ const nf = (x, d) => x == null ? "-" : Number(x).toFixed(d == null ? 0 : d);
 const PTS = {f: 5, t: 10};
 const TNAME = {f: "3連複5点", t: "3連単10点"};
 let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "";
-const CFG = Object.assign({type: "f", th: 0.5, hth: 0.2}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
+const CFG = Object.assign({type: "f", th: 0.5, hth2: 0.1}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
 
 const jst = () => new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Tokyo"}));
 const todayStr = () => { const d = jst(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -94,7 +94,7 @@ const nowMin = () => { const d = jst(); return d.getHours() * 60 + d.getMinutes(
 const hm = t => { const m = String(t || "").match(/(\d+):(\d+)/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
 const covOf = (r, t) => (t || CFG.type) === "f" ? r.cov_fuku : r.cov_tan;
 const isStar = r => covOf(r) >= CFG.th;
-const isHH = r => !!r.hh && r.hh.p >= CFG.hth;
+const isHH = r => !!r.hh && r.hh.p >= CFG.hth2;
 const hitOf = (r, t) => t === "f" ? r.result.hit_fuku : r.result.hit_tan;
 const yenOf = (r, t) => t === "f" ? r.result.fuku_yen : r.result.tan_yen;
 
@@ -167,7 +167,7 @@ function tileH(r) {
 <div class="vn">${esc(r.place_name)}</div>
 <div class="rn">${r.rno}R</div>
 <div class="cl">締切 ${esc(r.close || "--:--")}</div>
-<div class="cf">先頭 ${r.hh.pair.join("-")} ${pct(r.hh.p)}</div>
+<div class="cf">先頭 ${r.hh.pair.join("-")} 3着${r.hh.seconds.join("・")}<br>${pct(r.hh.p)}</div>
 <div class="st">${st}</div></div>`;
 }
 
@@ -216,8 +216,8 @@ function renderConf() {
 
 function renderHH() {
   const hr = DAY.races.filter(isHH).sort(byStart);
-  $("#hhframe").querySelector("h2").textContent = `先頭同士レース(先頭2人の1・2着 ${Math.round(CFG.hth * 100)}%以上) ${hr.length}R`;
-  $("#hhsum").innerHTML = `100円均等買い 3連単(ペアの1・2着+3着流し): ${aggText(agg(hr, "h"))}`;
+  $("#hhframe").querySelector("h2").textContent = `先頭同士レース(先頭2人の1・2着+3着は番手 ${Math.round(CFG.hth2 * 100)}%以上) ${hr.length}R`;
+  $("#hhsum").innerHTML = `100円均等買い 3連単(先頭ペアの1・2着+3着は番手): ${aggText(agg(hr, "h"))}`;
   $("#hhtiles").innerHTML = hr.map(tileH).join("") || '<span class="cm">該当レースなし</span>';
 }
 
@@ -265,9 +265,10 @@ function lineBlock(r) {
 function hhBlock(r) {
   if (!r.hh) return "";
   const h = r.hh;
-  return `<div class="hhbox"><b>先頭同士</b> 先頭: ${h.heads.join("・")} ／ 本線ペア <b>${h.pair.join("-")}</b> の1・2着 ${pct(h.p)}
-${buy(r, "h", h.t, "先頭ペアの1・2着 + 3着流し 3連単 " + h.t.length + "点")}
-${buy(r, "k", h.f, "先頭ペア + 流し 3連複 " + h.f.length + "点")}</div>`;
+  return `<div class="hhbox"><b>先頭同士</b> 先頭: ${h.heads.join("・")} ／ 本線ペア <b>${h.pair.join("-")}</b> の1・2着、3着は番手 <b>${h.seconds.join("・")}</b> ${pct(h.p)}
+${buy(r, "h", h.t, "先頭ペア1・2着+3着は番手 3連単 " + h.t.length + "点")}
+${buy(r, "k", h.f, "先頭ペア+番手 3連複 " + h.f.length + "点")}
+${buy(r, "a", h.ta, "参考: 先頭ペア1・2着+3着流し 3連単 " + h.ta.length + "点(合計確率 " + pct(h.pa) + ")")}</div>`;
 }
 
 function renderDetail() {
@@ -290,7 +291,10 @@ function renderDetail() {
     let hl = "";
     if (r.hh) {
       const s = spec(r, "h");
-      hl = `<br>先頭同士 3連単${s.pts}点: ${s.hit ? '<span class="hit">的中 ' + yen(s.yen) + "</span>" : "ハズレ"} ／ 投資${(s.pts * 100).toLocaleString()}円 → ${s.hit ? (s.yen == null ? "払戻不明" : yen(s.yen)) : "0円"}`;
+      const o = r.result.order.join("-");
+      const hitA = r.hh.ta.some(z => z.c.join("-") === o);
+      hl = `<br>先頭同士(3着は番手) 3連単${s.pts}点: ${s.hit ? '<span class="hit">的中 ' + yen(s.yen) + "</span>" : "ハズレ"} ／ 投資${(s.pts * 100).toLocaleString()}円 → ${s.hit ? (s.yen == null ? "払戻不明" : yen(s.yen)) : "0円"}`
+        + `<br>参考 先頭同士(3着流し) 3連単${r.hh.ta.length}点: ${hitA ? '<span class="hit">的中</span>' : "ハズレ"} ／ 投資${(r.hh.ta.length * 100).toLocaleString()}円`;
     }
     res = `<div>結果 <b>${r.result.order.join("-")}</b><br>${line("f")}<br>${line("t")}${hl}</div>`;
   }
