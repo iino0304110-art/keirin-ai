@@ -41,7 +41,7 @@ jobs:
 
       - name: Fetch payouts (yesterday)
         continue-on-error: true
-        run: python fetch_payouts.py "$YESTERDAY" "$YESTERDAY"
+        run: python fetch_payouts_live.py "$YESTERDAY"
 
       - name: Fetch cards (today)
         continue-on-error: true
