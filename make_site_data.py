@@ -2,7 +2,7 @@ import heapq
 import json
 import os
 import re
-from itertools import permutations
+from itertools import combinations, permutations
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,7 @@ from keirin_features import FULL4, LINE, df, norm, read_dir
 SITE_START = "2026-10-13"
 ALPHA = 0.7
 CLOSE_MIN = 5
+HEAD_SOLO = True
 VENUE_NAMES = {
     11: "函館", 12: "青森", 13: "いわき平",
     21: "弥彦", 22: "前橋", 23: "取手", 24: "宇都宮", 25: "大宮",
@@ -145,6 +146,34 @@ def candidates(cars, p, k_tan=10, k_fuku=5):
     return heapq.nlargest(k_tan, tan), heapq.nlargest(k_fuku, [(v, k) for k, v in fuku.items()])
 
 
+def head_pair(cars, p, riders):
+    heads = [k for k, r in enumerate(riders)
+             if r["pos"] == 1 and r["size"] is not None and (r["size"] >= 2 or HEAD_SOLO)]
+    if len(heads) < 2:
+        return None
+    best = None
+    for i, j in combinations(heads, 2):
+        pij = p[i] * p[j] / max(1e-6, 1 - p[i]) + p[j] * p[i] / max(1e-6, 1 - p[j])
+        if best is None or pij > best[0]:
+            best = (pij, i, j)
+    _, i, j = best
+    ci, cj = cars[i], cars[j]
+    t3, f3 = [], []
+    for x in range(len(cars)):
+        if x in (i, j):
+            continue
+        d2 = max(1e-6, 1 - p[i] - p[j])
+        p1 = p[i] * p[j] / max(1e-6, 1 - p[i]) * p[x] / d2
+        p2 = p[j] * p[i] / max(1e-6, 1 - p[j]) * p[x] / d2
+        t3.append({"c": [ci, cj, cars[x]], "p": round(float(p1), 4)})
+        t3.append({"c": [cj, ci, cars[x]], "p": round(float(p2), 4)})
+        f3.append({"c": sorted([ci, cj, cars[x]]), "p": round(float(p1 + p2), 4)})
+    t3.sort(key=lambda z: -z["p"])
+    f3.sort(key=lambda z: -z["p"])
+    return {"pair": [ci, cj], "p": round(float(sum(z["p"] for z in t3)), 4),
+            "heads": [cars[k] for k in heads], "t": t3, "f": f3}
+
+
 def iv(x):
     return None if pd.isna(x) else int(x)
 
@@ -202,12 +231,14 @@ for race, gg in ev.groupby("race", sort=False):
     for ln_no, v in sorted(groups.items()):
         vv = sorted(v, key=lambda z: z["pos"] if z["pos"] is not None else 9)
         fr = vv[0]["f"]
-        linfo.append({"cars": [x["car"] for x in vv], "elo": fr["lem"], "head_elo": fr["hel"],
-                      "head_B": None, "rank": fr["lr"], "gap": fr["lgb"], "B": fr["lB"]})
-    for item, (ln_no, v) in zip(linfo, sorted(groups.items())):
+        item = {"cars": [x["car"] for x in vv], "elo": fr["lem"], "head_elo": fr["hel"],
+                "head_B": None, "rank": fr["lr"], "gap": fr["lgb"], "B": fr["lB"]}
         hd = gg[(gg["line_no"] == ln_no) & (gg["pos"] == 1)]
         if len(hd):
             item["head_B"] = fv(hd.iloc[0], "r_isB", 2)
+        linfo.append(item)
+
+    hh = head_pair(cars, p, riders)
 
     order = sorted(range(len(riders)), key=lambda i: -riders[i]["p"])
     a, b = riders[order[0]], riders[order[1]]
@@ -225,6 +256,8 @@ for race, gg in ev.groupby("race", sort=False):
         f"並びは {lines_text}。"
         f"上位10点で3連単の{cov_tan * 100:.0f}%、上位5点で3連複の{cov_fuku * 100:.0f}%をカバーし、自信度は{label(cov_tan)}です。"
     )
+    if hh:
+        comment += f"先頭同士は{hh['pair'][0]}-{hh['pair'][1]}の1・2着が{hh['p'] * 100:.0f}%。"
 
     key = (int(f0["場"]), f0["日付"], int(f0["rno"]))
     result = None
@@ -234,8 +267,9 @@ for race, gg in ev.groupby("race", sort=False):
         o = tuple(int(x) for x in top["num"].tolist())
         ht = o in {c for _, c in tan}
         hf = tuple(sorted(o)) in {c for _, c in fk}
+        hhh = bool(hh and o in {tuple(z["c"]) for z in hh["t"]})
         result = {"order": list(o), "tan_yen": pt.get(o), "fuku_yen": pf.get(tuple(sorted(o))),
-                  "hit_tan": ht, "hit_fuku": hf}
+                  "hit_tan": ht, "hit_fuku": hf, "hit_hh": hhh}
 
     start = start_map.get((f0["日付"], int(f0["場"]), int(f0["rno"])))
     by_date.setdefault(f0["日付"], []).append({
@@ -246,6 +280,7 @@ for race, gg in ev.groupby("race", sort=False):
         "riders": riders, "lines": lines_text, "linfo": linfo, "comment": comment,
         "tan": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in tan],
         "fuku": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in fk],
+        "hh": hh,
         "result": result,
     })
 
