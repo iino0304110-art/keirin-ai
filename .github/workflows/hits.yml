@@ -6,6 +6,10 @@ on:
     - cron: "*/5 23 * * *"
     - cron: "*/5 0-14 * * *"
   workflow_dispatch:
+    inputs:
+      date:
+        description: "日付 YYYY-MM-DD(空欄なら今日)"
+        required: false
 
 permissions:
   contents: write
@@ -29,7 +33,10 @@ jobs:
         run: pip install pandas numpy requests beautifulsoup4 lxml
 
       - name: Set date (JST)
-        run: echo "TODAY=$(TZ=Asia/Tokyo date +%F)" >> $GITHUB_ENV
+        run: |
+          D="${{ github.event.inputs.date }}"
+          if [ -z "$D" ]; then D=$(TZ=Asia/Tokyo date +%F); fi
+          echo "TODAY=$D" >> $GITHUB_ENV
 
       - name: Fetch results (today)
         continue-on-error: true
