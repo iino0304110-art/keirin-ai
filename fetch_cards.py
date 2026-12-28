@@ -135,24 +135,22 @@ def main():
 
 def debug():
     url = BASE.format(d="2026-12-27", v=22, r=1)
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (keirin-ai personal research)"})
-        with urllib.request.urlopen(req, timeout=30) as f:
-            h = f.read().decode("utf-8", "replace")
-            print("DEBUG status", f.status, "len", len(h))
-    except Exception as e:
-        print("DEBUG error", repr(e))
-        return
-    print("DEBUG tr", h.count("<tr"), "td", h.count("<td"))
-    for w in ["舟山", "中 秀平", "75.96", "選手名", "周回予想"]:
-        i = h.find(w)
-        print("DEBUG find", w, i)
-        if i >= 0:
-            print("DEBUG ctx", h[max(0, i - 150):i + 250].replace("\n", " "))
-    for m in re.findall(r'<script[^>]*src="([^"]+)"', h)[:15]:
-        print("DEBUG script", m)
-    for m in re.findall(r'(?:api|json|ajax)[^"\' ]{0,80}', h)[:15]:
-        print("DEBUG hint", m)
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (keirin-ai personal research)"})
+    with urllib.request.urlopen(req, timeout=30) as f:
+        h = f.read().decode("utf-8", "replace")
+    print("DEBUG len", len(h))
+    for w in ["\\u821f", "\\\\u821f", "&#33311;", "athletes", "racerId", "playerId", "rider"]:
+        print("DEBUG count", repr(w), h.count(w))
+    for k, m in enumerate(re.finditer(r"<script(?![^>]*src)[^>]*>(.*?)</script>", h, re.S)):
+        s = m.group(1).strip()
+        print("DEBUG inline", k, len(s), s[:300].replace("\n", " "))
+    for m in re.findall(r'data-[a-zA-Z\-]+="[^"]{0,150}"', h)[:40]:
+        print("DEBUG attr", m)
+    for m in re.finditer(r'id="([^"]+)"', h):
+        print("DEBUG id", m.group(1))
+    i = h.find("周回予想")
+    j = h.find("</table>", i)
+    print("DEBUG after-lines", h[j:j + 1200].replace("\n", " "))
 
 
 debug()
