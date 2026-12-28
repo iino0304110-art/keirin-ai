@@ -1,0 +1,52 @@
+name: hits
+
+on:
+  schedule:
+    - cron: "30,35,40,45,50,55 22 * * *"
+    - cron: "*/5 23 * * *"
+    - cron: "*/5 0-14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: pip install pandas numpy requests beautifulsoup4 lxml
+
+      - name: Set date (JST)
+        run: echo "TODAY=$(TZ=Asia/Tokyo date +%F)" >> $GITHUB_ENV
+
+      - name: Fetch results (today)
+        continue-on-error: true
+        run: python fetch_results.py "$TODAY" "$TODAY"
+
+      - name: Fetch payouts (today)
+        continue-on-error: true
+        run: python fetch_payouts.py "$TODAY" "$TODAY"
+
+      - name: Update hits
+        run: python update_hits.py "$TODAY"
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A data payouts docs
+          git diff --cached --quiet || git commit -m "hits update $TODAY"
+          git pull --rebase
+          git push
