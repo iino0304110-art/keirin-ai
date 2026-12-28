@@ -21,8 +21,10 @@ select,button,input{font-size:14px}
 .chip.sel small{color:#e6f6fb}
 .tile{flex:0 0 112px;border:1px solid #444;border-radius:12px;background:#1e2128;padding:8px 6px;text-align:center;line-height:1.5}
 .tile.star{border-color:#d8e03a}
+.tile.hh{border-color:#e08a3a}
 .tile.sel{outline:2px solid #2aa6c9}
 .tile .vn{font-size:12px;color:#d8e03a}
+.tile.hh .vn{color:#e08a3a}
 .tile .rn{font-size:17px;font-weight:bold}
 .tile .cl{font-size:12px;color:#ccd}
 .tile .cf{font-size:11px;color:#6cd}
@@ -34,6 +36,8 @@ select,button,input{font-size:14px}
 .tile.pre .st{color:#99a}
 .frame{border:2px solid #d8e03a;border-radius:14px;padding:8px;margin:10px 0;background:#1a1c14}
 .frame h2{font-size:15px;margin:0;color:#d8e03a}
+.frame.hhf{border-color:#e08a3a;background:#1c1814}
+.frame.hhf h2{color:#e08a3a}
 .card{background:#1f2229;border-radius:14px;padding:12px;margin-top:8px}
 .card h2{font-size:16px;margin:0 0 6px}
 .lines{margin:6px 0;font-size:15px}
@@ -41,7 +45,7 @@ table{border-collapse:collapse;width:100%;margin:6px 0}
 th,td{border-bottom:1px solid #333;padding:4px;text-align:left;font-size:12px}
 th{color:#99a;font-weight:normal}
 tr.ok td{background:#1f3a24}
-tr.pick{cursor:pointer}
+tr.pick,tr.pickh{cursor:pointer}
 input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;border-radius:6px;padding:3px}
 .sumline{font-weight:bold;color:#6cd;font-size:13px;min-height:18px}
 .hit{color:#7df08e;font-weight:bold}
@@ -56,6 +60,7 @@ summary{font-weight:bold}
 .bar.ln .bx i{background:#d8e03a}
 .bar .v{flex:0 0 42px;text-align:right}
 .lnbox{border:1px solid #d8e03a55;border-radius:10px;padding:6px;margin:6px 0}
+.hhbox{border:1px solid #e08a3a88;border-radius:10px;padding:6px;margin:8px 0}
 </style>
 </head>
 <body>
@@ -69,14 +74,25 @@ summary{font-weight:bold}
   <div class="row" id="conftiles"></div>
 </div>
 
+<div class="frame hhf" id="hhframe">
+  <h2>先頭同士レース</h2>
+  <div class="sum" id="hhsum"></div>
+  <div class="row" id="hhtiles"></div>
+</div>
+
 <details id="bt">
-  <summary>検証・自信レースの条件設定</summary>
-  <div style="margin-top:8px">
+  <summary>検証・条件設定</summary>
+  <div style="margin-top:8px"><b>自信レース</b><br>
     対象 <select id="ctype"><option value="f">3連複5点</option><option value="t">3連単10点</option></select>
     カバー率 <input id="cth" type="number" step="0.01" min="0" max="1"> 以上
   </div>
-  <div class="cm">カバー率 = 上位の買い目の確率の合計。100円均等買い = 各買い目に100円ずつ。表の行を押すと、その値を条件にします。目標(的中50%以上・回収80%以上・10R以上)を満たす行は緑です。</div>
+  <div class="cm">カバー率 = 上位の買い目の確率の合計。100円均等買い = 各買い目に100円ずつ。表の行を押すと、その値を条件にします。緑の行は、的中50%以上・回収80%以上・10R以上です。</div>
   <div id="bttable" class="cm">開くと読み込みます</div>
+  <div style="margin-top:12px"><b>先頭同士レース</b><br>
+    先頭2人の1・2着の確率 <input id="hth" type="number" step="0.01" min="0" max="1"> 以上
+  </div>
+  <div class="cm">先頭=各ラインの先頭(単騎を含む)。その中で1・2着になる確率が一番高い2人に、3着を流す3連単です。緑の行は、回収80%以上・10R以上です。</div>
+  <div id="bthtable" class="cm">開くと読み込みます</div>
 </details>
 
 <details id="imp">
@@ -99,7 +115,7 @@ const nf = (x, d) => x == null ? "-" : Number(x).toFixed(d == null ? 0 : d);
 const PTS = {f: 5, t: 10};
 const TNAME = {f: "3連複5点", t: "3連単10点"};
 let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "", HIST = null, IMP = null;
-let CFG = JSON.parse(localStorage.getItem("cfg") || "null") || {type: "f", th: 0.5};
+let CFG = Object.assign({type: "f", th: 0.5, hth: 0.2}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
 
 const jst = () => new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Tokyo"}));
 const todayStr = () => { const d = jst(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -107,6 +123,7 @@ const nowMin = () => { const d = jst(); return d.getHours() * 60 + d.getMinutes(
 const hm = t => { const m = String(t || "").match(/(\d+):(\d+)/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
 const covOf = (r, t) => (t || CFG.type) === "f" ? r.cov_fuku : r.cov_tan;
 const isStar = r => covOf(r) >= CFG.th;
+const isHH = r => !!r.hh && r.hh.p >= CFG.hth;
 const hitOf = (r, t) => t === "f" ? r.result.hit_fuku : r.result.hit_tan;
 const yenOf = (r, t) => t === "f" ? r.result.fuku_yen : r.result.tan_yen;
 
@@ -116,24 +133,35 @@ async function jget(u) {
   return r.text();
 }
 
+function spec(r, t) {
+  if (t === "h") return {pts: r.hh ? r.hh.t.length : 0, hit: !!r.result.hit_hh, yen: r.result.tan_yen};
+  return {pts: PTS[t], hit: hitOf(r, t), yen: yenOf(r, t)};
+}
 function agg(rs, type) {
   let n = 0, h = 0, stake = 0, pay = 0;
   rs.forEach(r => {
     if (!r.result) return;
-    const hit = hitOf(r, type), y = yenOf(r, type);
-    if (hit && y == null) return;
-    n++; stake += PTS[type] * 100;
-    if (hit) { h++; pay += y; }
+    if (type === "h" && !r.hh) return;
+    const s = spec(r, type);
+    if (s.hit && s.yen == null) return;
+    n++; stake += s.pts * 100;
+    if (s.hit) { h++; pay += s.yen; }
   });
   return {n, h, stake, pay};
 }
 const aggText = a => a.n ? `${a.n}R中${a.h}的中(${(a.h / a.n * 100).toFixed(0)}%) 回収率${(a.pay / a.stake * 100).toFixed(0)}%(投資${a.stake.toLocaleString()}円→${a.pay.toLocaleString()}円)` : "確定レースなし";
 
+function waiting(r) {
+  const s = hm(r.start);
+  return DAY.date === todayStr() && s != null && nowMin() >= s;
+}
 function status(r) {
   if (r.result) return (r.result.hit_tan || r.result.hit_fuku) ? "hit" : "miss";
-  const s = hm(r.start);
-  if (DAY.date === todayStr() && s != null && nowMin() >= s) return "wait";
-  return "pre";
+  return waiting(r) ? "wait" : "pre";
+}
+function statusH(r) {
+  if (r.result) return r.result.hit_hh ? "hit" : "miss";
+  return waiting(r) ? "wait" : "pre";
 }
 
 function stText(r, s) {
@@ -156,6 +184,20 @@ ${showV ? `<div class="vn">${esc(r.place_name)}</div>` : ""}
 <div class="cl">締切 ${esc(r.close || "--:--")}</div>
 <div class="cf">カバー率 ${pct(covOf(r))}</div>
 <div class="st">${stText(r, s)}</div></div>`;
+}
+
+function tileH(r) {
+  const s = statusH(r);
+  let st = "出走前";
+  if (s === "hit") st = "的中<br>" + yen(r.result.tan_yen);
+  else if (s === "miss") st = "ハズレ<br>" + r.result.order.join("-");
+  else if (s === "wait") st = "結果待ち";
+  return `<div class="tile ${s} hh ${(r.place === SV && r.rno === SR) ? "sel" : ""}" data-v="${r.place}" data-r="${r.rno}">
+<div class="vn">${esc(r.place_name)}</div>
+<div class="rn">${r.rno}R</div>
+<div class="cl">締切 ${esc(r.close || "--:--")}</div>
+<div class="cf">先頭 ${r.hh.pair.join("-")} ${pct(r.hh.p)}</div>
+<div class="st">${st}</div></div>`;
 }
 
 function venueList() {
@@ -185,16 +227,27 @@ function raceList() {
   return DAY.races.filter(r => r.place === SV).sort((a, b) => a.rno - b.rno);
 }
 
+function byStart(a, b) {
+  return (hm(a.start) ?? 9999) - (hm(b.start) ?? 9999) || a.place - b.place;
+}
+
 function renderSummary() {
   const a = agg(DAY.races, "f"), b = agg(DAY.races, "t");
   $("#sum").innerHTML = `全${DAY.races.length}R ／ 全レース 100円均等買い<br>3連複5点: ${aggText(a)}<br>3連単10点: ${aggText(b)}`;
 }
 
 function renderConf() {
-  const cr = DAY.races.filter(isStar).sort((a, b) => (hm(a.start) ?? 9999) - (hm(b.start) ?? 9999) || a.place - b.place);
+  const cr = DAY.races.filter(isStar).sort(byStart);
   $("#confframe").querySelector("h2").textContent = `自信レース(${TNAME[CFG.type]} カバー率${Math.round(CFG.th * 100)}%以上) ${cr.length}R`;
   $("#confsum").innerHTML = `100円均等買い ${TNAME[CFG.type]}: ${aggText(agg(cr, CFG.type))}`;
   $("#conftiles").innerHTML = cr.map(r => tile(r, true)).join("") || '<span class="cm">該当レースなし</span>';
+}
+
+function renderHH() {
+  const hr = DAY.races.filter(isHH).sort(byStart);
+  $("#hhframe").querySelector("h2").textContent = `先頭同士レース(先頭2人の1・2着 ${Math.round(CFG.hth * 100)}%以上) ${hr.length}R`;
+  $("#hhsum").innerHTML = `100円均等買い 3連単(ペアの1・2着+3着流し): ${aggText(agg(hr, "h"))}`;
+  $("#hhtiles").innerHTML = hr.map(tileH).join("") || '<span class="cm">該当レースなし</span>';
 }
 
 function renderVenues() {
@@ -207,14 +260,16 @@ function renderTiles() {
 }
 
 function buy(r, type, list, label) {
-  const act = r.result ? (type === "f" ? r.result.order.slice().sort((a, b) => a - b).join("-") : r.result.order.join("-")) : null;
+  const sorted = type === "f" || type === "k";
+  const act = r.result ? (sorted ? r.result.order.slice().sort((a, b) => a - b).join("-") : r.result.order.join("-")) : null;
+  const cov = list.reduce((s, b) => s + b.p, 0);
   const rows = list.map(b => {
     const c = b.c.join("-");
     const k = [DAY.date, r.place, r.rno, type, c].join("|");
     const mark = act && act === c ? ' <span class="hit">◎的中</span>' : "";
     return `<tr><td>${c}${mark}</td><td>${pct(b.p)}</td><td><input type="number" step="0.1" inputmode="decimal" data-k="${esc(k)}" data-p="${b.p}" value="${esc(localStorage.getItem(k) || "")}"></td></tr>`;
   }).join("");
-  return `<div class="buy"><b>${label}</b> <span class="cm">カバー率 ${pct(type === "f" ? r.cov_fuku : r.cov_tan)}</span><table><tr><th>買い目</th><th>確率</th><th>オッズ</th></tr>${rows}</table><div class="sumline"></div></div>`;
+  return `<div class="buy"><b>${label}</b> <span class="cm">合計確率 ${pct(cov)}</span><table><tr><th>買い目</th><th>確率</th><th>オッズ</th></tr>${rows}</table><div class="sumline"></div></div>`;
 }
 
 function calc(box) {
@@ -236,6 +291,14 @@ function lineBlock(r) {
   return `<div class="lnbox"><b>ライン分析</b><table><tr><th>並び</th><th>平均の強さ</th><th>先頭の強さ</th><th>先頭B率</th><th>他ラインとの差</th><th>順位</th></tr>${rows}</table></div>`;
 }
 
+function hhBlock(r) {
+  if (!r.hh) return "";
+  const h = r.hh;
+  return `<div class="hhbox"><b>先頭同士</b> 先頭: ${h.heads.join("・")} ／ 本線ペア <b>${h.pair.join("-")}</b> の1・2着 ${pct(h.p)}
+${buy(r, "h", h.t, "先頭ペアの1・2着 + 3着流し 3連単 " + h.t.length + "点")}
+${buy(r, "k", h.f, "先頭ペア + 流し 3連複 " + h.f.length + "点")}</div>`;
+}
+
 function renderDetail() {
   const r = raceList().find(x => x.rno === SR);
   if (!r) { $("#detail").innerHTML = ""; return; }
@@ -250,10 +313,15 @@ function renderDetail() {
   let res = "";
   if (r.result) {
     const line = t => {
-      const hit = hitOf(r, t), y = yenOf(r, t), st = PTS[t] * 100;
-      return `${TNAME[t]}: ${hit ? '<span class="hit">的中 ' + yen(y) + "</span>" : "ハズレ"} ／ 100円均等買い 投資${st.toLocaleString()}円 → ${hit ? (y == null ? "払戻不明" : yen(y)) : "0円"}`;
+      const s = spec(r, t);
+      return `${TNAME[t]}: ${s.hit ? '<span class="hit">的中 ' + yen(s.yen) + "</span>" : "ハズレ"} ／ 100円均等買い 投資${(s.pts * 100).toLocaleString()}円 → ${s.hit ? (s.yen == null ? "払戻不明" : yen(s.yen)) : "0円"}`;
     };
-    res = `<div>結果 <b>${r.result.order.join("-")}</b><br>${line("f")}<br>${line("t")}</div>`;
+    let hl = "";
+    if (r.hh) {
+      const s = spec(r, "h");
+      hl = `<br>先頭同士 3連単${s.pts}点: ${s.hit ? '<span class="hit">的中 ' + yen(s.yen) + "</span>" : "ハズレ"} ／ 投資${(s.pts * 100).toLocaleString()}円 → ${s.hit ? (s.yen == null ? "払戻不明" : yen(s.yen)) : "0円"}`;
+    }
+    res = `<div>結果 <b>${r.result.order.join("-")}</b><br>${line("f")}<br>${line("t")}${hl}</div>`;
   }
   $("#detail").innerHTML = `<div class="card">
 <h2>${isStar(r) ? "★" : ""}${esc(r.place_name)} ${r.rno}R <span class="cm">締切 ${esc(r.close || "--:--")}／発走 ${esc(r.start || "--:--")}</span></h2>
@@ -263,6 +331,7 @@ ${lineBlock(r)}
 <table><tr><th>車</th><th>選手</th><th>級班</th><th>脚質</th><th>得点</th><th>1着</th><th>強さ</th><th>直近5走</th><th>3連対率</th><th>ライン</th></tr>${riders}</table>
 <div class="cm">強さ=Elo(順位はレース内)、直近5走=平均着順、B=先行率、ライン=ライン番号-順番</div>
 ${res}
+${hhBlock(r)}
 ${buy(r, "f", r.fuku, "3連複 5点")}
 ${buy(r, "t", r.tan, "3連単 10点")}
 </div>`;
@@ -283,6 +352,7 @@ function render() {
   renderSummary();
   pickDefault();
   renderConf();
+  renderHH();
   renderVenues();
   renderTiles();
   renderDetail();
@@ -298,7 +368,8 @@ async function loadHist() {
 function renderBT() {
   if (!HIST) return;
   const t = CFG.type;
-  let h = `<div>対象 ${TNAME[t]} ／ 集計 直近${new Set(HIST.map(r => r.id.slice(0, 10))).size}日 ${HIST.filter(r => r.result).length}R</div>`;
+  const days = new Set(HIST.map(r => r.id.slice(0, 10))).size;
+  let h = `<div>対象 ${TNAME[t]} ／ 集計 直近${days}日 ${HIST.filter(r => r.result).length}R</div>`;
   h += `<table><tr><th>カバー率</th><th>レース</th><th>的中率</th><th>回収率</th></tr>`;
   for (let th = 0.20; th <= 0.801; th += 0.05) {
     const sel = HIST.filter(r => r.result && covOf(r, t) >= th - 1e-9);
@@ -310,6 +381,18 @@ function renderBT() {
   }
   h += "</table>";
   $("#bttable").innerHTML = h;
+
+  let g = `<table><tr><th>先頭ペア1・2着</th><th>レース</th><th>的中率</th><th>回収率</th></tr>`;
+  for (let th = 0.05; th <= 0.601; th += 0.05) {
+    const sel = HIST.filter(r => r.result && r.hh && r.hh.p >= th - 1e-9);
+    const a = agg(sel, "h");
+    if (!a.n) continue;
+    const hr = a.h / a.n, roi = a.pay / a.stake;
+    const ok = roi >= 0.8 && a.n >= 10;
+    g += `<tr class="pickh ${ok ? "ok" : ""}" data-th="${th.toFixed(2)}"><td>${Math.round(th * 100)}%以上</td><td>${a.n}</td><td>${(hr * 100).toFixed(0)}%</td><td>${(roi * 100).toFixed(0)}%</td></tr>`;
+  }
+  g += "</table>";
+  $("#bthtable").innerHTML = g;
 }
 
 async function loadImp() {
@@ -338,11 +421,14 @@ function saveCfg() {
   localStorage.setItem("cfg", JSON.stringify(CFG));
   $("#ctype").value = CFG.type;
   $("#cth").value = CFG.th;
+  $("#hth").value = CFG.hth;
 }
 
 document.addEventListener("click", e => {
   const pk = e.target.closest("tr.pick");
   if (pk) { CFG.th = parseFloat(pk.dataset.th); saveCfg(); if (DAY) render(); renderBT(); return; }
+  const ph = e.target.closest("tr.pickh");
+  if (ph) { CFG.hth = parseFloat(ph.dataset.th); saveCfg(); if (DAY) render(); renderBT(); return; }
   const t = e.target.closest(".tile");
   if (t) { SV = +t.dataset.v; SR = +t.dataset.r; render(); $("#detail").scrollIntoView({behavior: "smooth"}); return; }
   const v = e.target.closest(".chip");
@@ -356,6 +442,7 @@ document.addEventListener("input", e => {
 });
 $("#ctype").onchange = e => { CFG.type = e.target.value; saveCfg(); if (DAY) render(); renderBT(); };
 $("#cth").onchange = e => { CFG.th = parseFloat(e.target.value) || 0; saveCfg(); if (DAY) render(); };
+$("#hth").onchange = e => { CFG.hth = parseFloat(e.target.value) || 0; saveCfg(); if (DAY) render(); };
 $("#bt").addEventListener("toggle", () => { if ($("#bt").open && !HIST) loadHist(); });
 $("#imp").addEventListener("toggle", () => { if ($("#imp").open && !IMP) loadImp(); });
 
@@ -365,7 +452,7 @@ async function init() {
   $("#day").innerHTML = INDEX.map(x => `<option value="${x.date}">${x.date}</option>`).join("");
   $("#day").onchange = e => { SV = null; SR = null; loadDay(e.target.value, true); };
   if (INDEX.length) await loadDay(INDEX[0].date, true);
-  setInterval(() => { if (CUR) loadDay($("#day").value).catch(() => {}); if (DAY) { renderConf(); renderVenues(); renderTiles(); } }, 60000);
+  setInterval(() => { if (CUR) loadDay($("#day").value).catch(() => {}); if (DAY) { renderConf(); renderHH(); renderVenues(); renderTiles(); } }, 60000);
 }
 init().catch(e => { $("#detail").textContent = "読み込みエラー: " + e.message; });
 </script>
