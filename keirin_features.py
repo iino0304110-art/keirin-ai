@@ -24,29 +24,72 @@ def norm(s):
     return unicodedata.normalize("NFKC", s) if isinstance(s, str) else ""
 
 
+def g_norm(s):
+    s = norm(s).upper().replace(" ", "")
+    if "SS" in s:
+        return "SS"
+    for ch in "SAL":
+        if ch in s:
+            d = [c for c in s if c.isdigit()]
+            return ch + (d[0] if d else "")
+    return s
+
+
+def num(s):
+    return pd.to_numeric(s, errors="coerce")
+
+
 files = [f for f in glob.glob("data/**/*.csv", recursive=True) if "cards" not in f]
 parts = [d for d in (read(f) for f in files) if d is not None and "選手名" in d.columns]
 df = pd.concat(parts, ignore_index=True)
 df = df.dropna(subset=["選手名"])
 df = df[~df["着"].isin(["欠", "欠場", "休"])].copy()
 df = df.drop_duplicates(["場コード", "日付", "レース", "車番"])
-df["場"] = pd.to_numeric(df["場コード"], errors="coerce")
-df["rno"] = pd.to_numeric(df["レース"], errors="coerce")
-df["num"] = pd.to_numeric(df["車番"], errors="coerce")
+df["場"] = num(df["場コード"])
+df["rno"] = num(df["レース"])
+df["num"] = num(df["車番"])
 df = df.dropna(subset=["場", "rno", "num"]).copy()
 for c in ["場", "rno", "num"]:
     df[c] = df[c].astype(int)
+df["live"] = 0
+
+cd = read_dir("cards/*.csv", "選手名")
+if not cd.empty:
+    cd["場"] = num(cd["場コード"])
+    cd["rno"] = num(cd["レース"])
+    cd["num"] = num(cd["車番"])
+    cd = cd.dropna(subset=["場", "rno", "num"]).copy()
+    for c in ["場", "rno", "num"]:
+        cd[c] = cd[c].astype(int)
+    cd = cd.drop_duplicates(["日付", "場", "rno", "num"])
+    done = set(zip(df["日付"], df["場"], df["rno"]))
+    last = df["日付"].max()
+    keep = [((d, v, r) not in done) and (d >= last) for d, v, r in zip(cd["日付"], cd["場"], cd["rno"])]
+    cd = cd[keep].copy()
+    if len(cd):
+        cd["live"] = 1
+        for src, dst in [("ライン番号", "c_line_no"), ("ライン内順", "c_pos"),
+                         ("ライン人数", "c_line_size"), ("周回順", "c_lap_pos")]:
+            cd[dst] = num(cd[src]) if src in cd.columns else np.nan
+        for c in ["脚質", "競走得点", "コメント"]:
+            if c not in cd.columns:
+                cd[c] = np.nan
+        keepcols = ["日付", "場", "rno", "num", "選手名", "期別", "級班", "府県", "年齢", "live",
+                    "脚質", "競走得点", "コメント", "c_line_no", "c_pos", "c_line_size", "c_lap_pos"]
+        df = pd.concat([df, cd[keepcols]], ignore_index=True)
+        print("live races rows added:", len(cd))
+df["live"] = df["live"].fillna(0).astype(int)
 
 ln = read_dir("lines/*.csv", "ライン番号")
 if ln.empty:
     raise SystemExit("lines folder is empty")
-ln["場"] = pd.to_numeric(ln["場コード"], errors="coerce")
-ln["rno"] = pd.to_numeric(ln["レース"], errors="coerce")
-ln["num"] = pd.to_numeric(ln["車番"], errors="coerce")
-ln["line_no"] = pd.to_numeric(ln["ライン番号"], errors="coerce")
-ln["pos"] = pd.to_numeric(ln["ライン内順"], errors="coerce")
-ln["line_size"] = pd.to_numeric(ln["ライン人数"], errors="coerce")
-ln["lap_pos"] = pd.to_numeric(ln["周回順"], errors="coerce")
+ln["場"] = num(ln["場コード"])
+ln["rno"] = num(ln["レース"])
+ln["num"] = num(ln["車番"])
+ln["line_no"] = num(ln["ライン番号"])
+ln["pos"] = num(ln["ライン内順"])
+ln["line_size"] = num(ln["ライン人数"])
+ln["lap_pos"] = num(ln["周回順"])
 ln = ln.dropna(subset=["場", "rno", "num"]).copy()
 for c in ["場", "rno", "num"]:
     ln[c] = ln[c].astype(int)
@@ -54,16 +97,23 @@ ln = ln[["日付", "場", "rno", "num", "line_no", "pos", "line_size", "lap_pos"
 
 df = df.sort_values(["日付", "場", "rno"], kind="stable").reset_index(drop=True)
 df = df.merge(ln, on=["日付", "場", "rno", "num"], how="left")
+for c, s in [("line_no", "c_line_no"), ("pos", "c_pos"), ("line_size", "c_line_size"), ("lap_pos", "c_lap_pos")]:
+    if s in df.columns:
+        df[c] = df[c].fillna(df[s])
 df["race"] = df["日付"] + "_" + df["場"].astype(str) + "_" + df["rno"].astype(str)
 
+df["級班"] = df["級班"].map(g_norm)
+df["府県"] = df["府県"].fillna("").map(lambda s: norm(s).replace(" ", "")[:2])
+kib_s = num(df["期別"]).map(lambda x: "" if pd.isna(x) else str(int(x)))
 df["name"] = df["選手名"].map(lambda s: "".join(norm(s).split()))
-df["rid"] = df["name"] + "_" + df["期別"].fillna("")
-fin_raw = pd.to_numeric(df["着"], errors="coerce")
+df["rid"] = df["name"] + "_" + kib_s
+fin_raw = num(df["着"])
 df["fin"] = fin_raw.fillna(8)
+df.loc[df["live"] == 1, "fin"] = np.nan
 df["top3"] = (fin_raw <= 3).astype(int)
 df["win"] = (fin_raw == 1).astype(int)
-sb = df["S/B"].fillna("")
-km = df["決まり手"].fillna("")
+sb = df["S/B"].fillna("") if "S/B" in df.columns else pd.Series("", index=df.index)
+km = df["決まり手"].fillna("") if "決まり手" in df.columns else pd.Series("", index=df.index)
 df["isB"] = sb.str.contains("B").astype(int)
 df["isS"] = sb.str.contains("S").astype(int)
 df["isNige"] = km.eq("逃げ").astype(int)
@@ -71,7 +121,7 @@ df["isMakuri"] = km.eq("捲くり").astype(int)
 df["isSashi"] = km.eq("差し").astype(int)
 df["isMark"] = km.eq("マーク").astype(int)
 df["is_head"] = (df["pos"] == 1).astype(int)
-df["agari"] = pd.to_numeric(df["上り"], errors="coerce")
+df["agari"] = num(df["上り"]) if "上り" in df.columns else np.nan
 df["agari_rel"] = df["agari"] - df.groupby("race")["agari"].transform("median")
 df["dt"] = pd.to_datetime(df["日付"])
 
@@ -104,6 +154,7 @@ elo = np.zeros(len(df))
 elo_f = np.zeros(len(df))
 rid = df["rid"].values
 fin = df["fin"].values
+lv = df["live"].values
 groups = sorted(df.groupby("race", sort=False).indices.values(), key=lambda a: a[0])
 for pos_ in groups:
     ids = rid[pos_]
@@ -112,6 +163,8 @@ for pos_ in groups:
     rf = [rating_f[i] for i in ids]
     elo[pos_] = r
     elo_f[pos_] = rf
+    if lv[pos_[0]] == 1:
+        continue
     d1 = [0.0] * len(pos_)
     d2 = [0.0] * len(pos_)
     for a in range(len(pos_)):
@@ -163,9 +216,9 @@ df["line_rank"] = rg["line_elo_mean"].rank(ascending=False, method="dense")
 df["df_line_elo"] = df["line_elo_mean"] - rg["line_elo_mean"].transform("mean")
 df["is_solo"] = (df["line_size"] == 1).astype(int)
 
-df["age"] = pd.to_numeric(df["年齢"], errors="coerce")
-df["kibetsu"] = pd.to_numeric(df["期別"], errors="coerce")
-df["grade"] = df["級班"].map(norm).astype("category").cat.codes
+df["age"] = num(df["年齢"])
+df["kibetsu"] = num(df["期別"])
+df["grade"] = df["級班"].astype("category").cat.codes
 df["pref_code"] = df["pref"].astype("category").cat.codes
 
 BASE = ["age", "kibetsu", "grade", "num", "場", "nr", "n", "rec5", "r_top3"]
