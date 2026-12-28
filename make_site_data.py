@@ -1,0 +1,151 @@
+import heapq
+import json
+import os
+import re
+from itertools import permutations
+
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import HistGradientBoostingClassifier
+
+from keirin_features import FULL4, df, norm, read_dir
+
+SITE_START = "2026-10-13"
+ALPHA = 0.7
+VENUE_NAMES = {}
+
+PAT = re.compile(r"(\d+(?:[-=]\d+)+)\s*([\d,]+)円")
+
+
+def parse_pay(s, ordered):
+    res = {}
+    if isinstance(s, str):
+        for combo, yen in PAT.findall(s):
+            t = tuple(int(x) for x in re.split("[-=]", combo))
+            res[t if ordered else tuple(sorted(t))] = int(yen.replace(",", ""))
+    return res
+
+
+pay = read_dir("payouts/*.csv", "三連単")
+pay_tan, pay_fuku = {}, {}
+for rec in pay.to_dict("records"):
+    key = (int(float(rec["場コード"])), rec["日付"], int(float(rec["レース"])))
+    pay_tan[key] = parse_pay(rec.get("三連単"), True)
+    pay_fuku[key] = parse_pay(rec.get("三連複"), False)
+
+train = df[df["日付"] < SITE_START]
+ev = df[df["日付"] >= SITE_START].copy()
+m = HistGradientBoostingClassifier(
+    max_iter=600, learning_rate=0.04, max_leaf_nodes=31, min_samples_leaf=50,
+    l2_regularization=1.0, early_stopping=True, validation_fraction=0.1,
+    n_iter_no_change=25, random_state=0,
+)
+m.fit(train[FULL4], train["win"])
+ev["pw"] = m.predict_proba(ev[FULL4])[:, 1]
+
+
+def adj(pw, a):
+    v = pw ** a
+    return v / v.sum()
+
+
+def candidates(cars, p, k_tan=10, k_fuku=5):
+    tan = []
+    fuku = {}
+    for i, j, l in permutations(range(len(cars)), 3):
+        d1 = max(1e-6, 1 - p[i])
+        d2 = max(1e-6, 1 - p[i] - p[j])
+        pr = p[i] * p[j] / d1 * p[l] / d2
+        tan.append((pr, (cars[i], cars[j], cars[l])))
+        k = tuple(sorted((cars[i], cars[j], cars[l])))
+        fuku[k] = fuku.get(k, 0.0) + pr
+    return heapq.nlargest(k_tan, tan), heapq.nlargest(k_fuku, [(v, k) for k, v in fuku.items()])
+
+
+def iv(x):
+    return None if pd.isna(x) else int(x)
+
+
+def label(cov):
+    if cov >= 0.49:
+        return "非常に高い"
+    if cov >= 0.39:
+        return "高い"
+    if cov >= 0.29:
+        return "中程度"
+    return "低い"
+
+
+by_date = {}
+for race, gg in ev.groupby("race", sort=False):
+    if len(gg) < 5:
+        continue
+    f0 = gg.iloc[0]
+    cars = gg["num"].tolist()
+    p = adj(np.array(gg["pw"].tolist()) / gg["pw"].sum(), ALPHA)
+    tan, fk = candidates(cars, p)
+    cov_tan = float(sum(t[0] for t in tan))
+    cov_fuku = float(sum(t[0] for t in fk))
+    elo_rank = gg["elo"].rank(ascending=False, method="min").tolist()
+
+    riders = []
+    for k, (_, row) in enumerate(gg.iterrows()):
+        riders.append({
+            "car": int(row["num"]), "name": " ".join(str(row["選手名"]).split()),
+            "pref": row["pref"], "grade": norm(row["級班"]),
+            "line": iv(row["line_no"]), "pos": iv(row["pos"]), "size": iv(row["line_size"]),
+            "p": round(float(p[k]) * 100, 1), "elo_rank": int(elo_rank[k]),
+        })
+
+    groups = {}
+    for r in riders:
+        if r["line"] is not None:
+            groups.setdefault(r["line"], []).append(r)
+    lines_text = " / ".join(
+        "-".join(str(x["car"]) for x in sorted(v, key=lambda z: z["pos"])) for _, v in sorted(groups.items())
+    ) or "不明"
+
+    order = sorted(range(len(riders)), key=lambda i: -riders[i]["p"])
+    a, b = riders[order[0]], riders[order[1]]
+
+    def role(r):
+        if r["line"] is None:
+            return "ライン不明"
+        if r["size"] == 1:
+            return "単騎"
+        return "ライン先頭" if r["pos"] == 1 else f"ライン{r['pos']}番手"
+
+    comment = (
+        f"本命は{a['car']}番 {a['name']}({a['pref']})。1着確率{a['p']}%、強さ評価はレース内{a['elo_rank']}位、{role(a)}。"
+        f"対抗は{b['car']}番 {b['name']}({b['pref']})で1着確率{b['p']}%、{role(b)}。"
+        f"並びは {lines_text}。"
+        f"上位10点で3連単の{cov_tan * 100:.0f}%、上位5点で3連複の{cov_fuku * 100:.0f}%をカバーし、自信度は{label(cov_tan)}です。"
+    )
+
+    key = (int(f0["場"]), f0["日付"], int(f0["rno"]))
+    result = None
+    top = gg[gg["fin"] <= 3].sort_values("fin")
+    pt, pf = pay_tan.get(key) or {}, pay_fuku.get(key) or {}
+    if len(top) == 3 and top["fin"].tolist() == [1, 2, 3]:
+        o = tuple(int(x) for x in top["num"].tolist())
+        result = {"order": list(o), "tan_yen": pt.get(o), "fuku_yen": pf.get(tuple(sorted(o)))}
+
+    by_date.setdefault(f0["日付"], []).append({
+        "id": race, "place": int(f0["場"]), "place_name": VENUE_NAMES.get(int(f0["場"]), f"場{int(f0['場'])}"),
+        "rno": int(f0["rno"]), "cov_tan": round(cov_tan, 4), "cov_fuku": round(cov_fuku, 4),
+        "riders": riders, "lines": lines_text, "comment": comment,
+        "tan": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in tan],
+        "fuku": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in fk],
+        "result": result,
+    })
+
+os.makedirs("docs/data", exist_ok=True)
+index = []
+for d, races in sorted(by_date.items(), reverse=True):
+    races.sort(key=lambda r: (r["place"], r["rno"]))
+    with open(f"docs/data/{d}.json", "w", encoding="utf-8") as fp:
+        json.dump({"date": d, "races": races}, fp, ensure_ascii=False, separators=(",", ":"))
+    index.append({"date": d, "n": len(races), "n_conf": sum(1 for r in races if r["cov_tan"] >= 0.39)})
+with open("docs/data/index.json", "w", encoding="utf-8") as fp:
+    json.dump(index, fp, ensure_ascii=False)
+print("dates", len(index), "races", sum(x["n"] for x in index))
