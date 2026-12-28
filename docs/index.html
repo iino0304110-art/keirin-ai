@@ -1,104 +1,226 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>競輪AI 分析ツール</title>
+<title>競輪分析AI</title>
 <style>
-body{font-family:-apple-system,sans-serif;margin:0;padding:12px;background:#111;color:#eee;font-size:15px}
-h1{font-size:20px;margin:0 0 8px}
-.note{font-size:12px;color:#fb7;margin-bottom:10px}
-.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
-select,input{font-size:16px;background:#222;color:#eee;border:1px solid #555;border-radius:6px;padding:4px}
-.card{background:#1c1c1e;border-radius:10px;padding:10px;margin-bottom:14px}
-.head{font-weight:bold;font-size:17px}
-.sub{color:#9cf;font-size:13px;margin:4px 0}
-table{width:100%;border-collapse:collapse;font-size:14px}
-td,th{padding:3px 4px;border-bottom:1px solid #333;text-align:left}
-.odds{width:70px}
-.hit{background:#14532d}
-.comment{background:#222;border-radius:6px;padding:6px;margin:6px 0;font-size:14px}
-.sum{margin:4px 0 10px;font-size:14px}
-.res{color:#fc6;font-size:14px}
+*{box-sizing:border-box}
+body{margin:0;padding:10px;background:#15171c;color:#e8e8e8;font-family:-apple-system,sans-serif;font-size:14px}
+h1{font-size:17px;margin:2px 0 8px}
+select,button{font-size:14px}
+.top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sum{font-size:12px;color:#aab;margin:6px 0}
+.row{display:flex;gap:8px;overflow-x:auto;padding:6px 0;-webkit-overflow-scrolling:touch}
+.chip{flex:0 0 auto;padding:7px 14px;border-radius:10px;border:1px solid #444;background:#20232a;color:#ddd}
+.chip.star{border-color:#d8e03a}
+.chip.sel{background:#2aa6c9;color:#fff;border-color:#2aa6c9}
+.tile{flex:0 0 112px;border:1px solid #444;border-radius:12px;background:#1e2128;padding:8px 6px;text-align:center;line-height:1.5}
+.tile.star{border-color:#d8e03a}
+.tile.sel{outline:2px solid #2aa6c9}
+.tile .rn{font-size:17px;font-weight:bold}
+.tile .cl{font-size:12px;color:#ccd}
+.tile .cf{font-size:11px;color:#6cd}
+.tile .st{font-size:12px;margin-top:2px}
+.tile.hit{background:#1f3a24;border-color:#3fbf5a}
+.tile.hit .st{color:#7df08e;font-weight:bold}
+.tile.miss .st{color:#f08a8a}
+.tile.wait .st{color:#e0b040}
+.tile.pre .st{color:#99a}
+.card{background:#1f2229;border-radius:14px;padding:12px;margin-top:8px}
+.card h2{font-size:16px;margin:0 0 6px}
+.lines{margin:6px 0;font-size:15px}
+table{border-collapse:collapse;width:100%;margin:6px 0}
+th,td{border-bottom:1px solid #333;padding:4px;text-align:left;font-size:12px}
+th{color:#99a;font-weight:normal}
+input[type=number]{width:72px;font-size:15px;background:#111;color:#fff;border:1px solid #555;border-radius:6px;padding:3px}
+.sumline{font-weight:bold;color:#6cd;font-size:13px;min-height:18px}
+.hit{color:#7df08e;font-weight:bold}
+.cm{color:#9a9fb0;font-size:12px}
+.note{font-size:12px;color:#99a;margin-top:10px}
 </style>
 </head>
 <body>
-<h1>競輪AI 分析ツール</h1>
-<div class="note">参考情報です。過去の検証では、モデルの確率は市場(オッズ)に劣り、回収率は払戻率(約75%)と同水準でした。買い目の判断の根拠にはしないでください。</div>
-<div class="bar">
-<label>日付 <select id="date"></select></label>
-<label>自信度 <span id="thv">39</span>%以上 <input type="range" id="th" min="0" max="80" value="39"></label>
-</div>
-<div id="list"></div>
+<h1>競輪分析AI</h1>
+<div class="top"><select id="day"></select><span id="upd" class="cm"></span></div>
+<div class="sum" id="sum"></div>
+<div class="row" id="venues"></div>
+<div class="row" id="tiles"></div>
+<div id="detail"></div>
+<div class="note">分析・シミュレーション用です。締切は発走の5分前で表示しています。</div>
 <script>
-const $=s=>document.querySelector(s);
-let races=[];
-const fmt=c=>c.join('-');
-const fmtF=c=>c.join('=');
-async function init(){
-  const idx=await (await fetch('data/index.json')).json();
-  const sel=$('#date');
-  idx.forEach(d=>{const o=document.createElement('option');o.value=d.date;o.textContent=d.date+' ('+d.n_conf+'/'+d.n+'R)';sel.appendChild(o)});
-  sel.onchange=load;
-  $('#th').oninput=()=>{$('#thv').textContent=$('#th').value;render()};
-  await load();
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = x => (x * 100).toFixed(1) + "%";
+const yen = x => x == null ? "" : Number(x).toLocaleString() + "円";
+let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "";
+
+const jst = () => new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Tokyo"}));
+const todayStr = () => { const d = jst(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const nowMin = () => { const d = jst(); return d.getHours() * 60 + d.getMinutes(); };
+const hm = t => { const m = String(t || "").match(/(\d+):(\d+)/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+const isStar = r => r.cov_tan >= 0.39;
+const conf = r => r.cov_tan >= 0.49 ? "非常に高い" : r.cov_tan >= 0.39 ? "高い" : r.cov_tan >= 0.29 ? "中程度" : "低い";
+
+async function jget(u) {
+  const r = await fetch(u + "?t=" + Date.now());
+  if (!r.ok) throw new Error(u + " " + r.status);
+  return r.text();
 }
-async function load(){
-  const d=$('#date').value;
-  const j=await (await fetch('data/'+d+'.json')).json();
-  races=j.races;render();
+
+function status(r) {
+  if (r.result) return (r.result.hit_tan || r.result.hit_fuku) ? "hit" : "miss";
+  const s = hm(r.start);
+  if (DAY.date === todayStr() && s != null && nowMin() >= s) return "wait";
+  return "pre";
 }
-function getOdds(id,kind,i){return localStorage.getItem('o_'+id+'_'+kind+'_'+i)||''}
-function calc(r,kind){
-  const list=kind==='tan'?r.tan:r.fuku;
-  const cov=kind==='tan'?r.cov_tan:r.cov_fuku;
-  let s=0,ok=true;
-  list.forEach((x,i)=>{const o=parseFloat(getOdds(r.id,kind,i));if(o>0)s+=1/o;else ok=false});
-  const el=document.getElementById('sum_'+r.id+'_'+kind);
-  if(!el)return;
-  if(!ok||s===0){el.textContent='オッズ未入力(全部入れると合成オッズを表示)';return}
-  const comp=1/s;
-  el.textContent='合成オッズ '+comp.toFixed(2)+'倍 / 的中確率 '+(cov*100).toFixed(1)+'% / 期待値 '+(cov*comp*100).toFixed(0)+'%';
+
+function stText(r, s) {
+  if (s === "hit") {
+    const a = [];
+    if (r.result.hit_fuku) a.push("3連複 " + yen(r.result.fuku_yen));
+    if (r.result.hit_tan) a.push("3連単 " + yen(r.result.tan_yen));
+    return "的中<br>" + a.join("<br>");
+  }
+  if (s === "miss") return "ハズレ<br>" + r.result.order.join("-");
+  if (s === "wait") return "結果待ち";
+  return "出走前";
 }
-function combosHtml(r,kind){
-  const list=kind==='tan'?r.tan:r.fuku;
-  const res=r.result;
-  let rows=list.map((x,i)=>{
-    let hit=false;
-    if(res){hit=kind==='tan'?fmt(res.order)===fmt(x.c):fmtF(res.order.slice().sort((a,b)=>a-b))===fmtF(x.c)}
-    const name=kind==='tan'?fmt(x.c):fmtF(x.c);
-    return '<tr class="'+(hit?'hit':'')+'"><td>'+name+(hit?' ✔':'')+'</td><td>'+(x.p*100).toFixed(1)+'%</td><td><input class="odds" inputmode="decimal" placeholder="オッズ" data-id="'+r.id+'" data-kind="'+kind+'" data-i="'+i+'" value="'+getOdds(r.id,kind,i)+'"></td></tr>';
-  }).join('');
-  const title=kind==='tan'?'3連単 10点':'3連複 5点';
-  const cov=kind==='tan'?r.cov_tan:r.cov_fuku;
-  return '<h4>'+title+'(カバー率 '+(cov*100).toFixed(0)+'%)</h4><table><tr><th>買い目</th><th>確率</th><th>オッズ</th></tr>'+rows+'</table><div class="sum" id="sum_'+r.id+'_'+kind+'"></div>';
-}
-function render(){
-  const th=parseInt($('#th').value)/100;
-  const list=races.filter(r=>r.cov_tan>=th);
-  $('#list').innerHTML=list.length?'':'条件に合うレースがありません';
-  list.forEach(r=>{
-    const div=document.createElement('div');div.className='card';
-    const riders=r.riders.map(x=>'<tr><td>'+x.car+'</td><td>'+x.name+'</td><td>'+x.pref+'</td><td>'+x.grade+'</td><td>'+(x.line===null?'-':x.line+'-'+x.pos)+'</td><td>'+x.p+'%</td></tr>').join('');
-    let res='';
-    if(r.result){res='<div class="res">結果 '+fmt(r.result.order)+'(3連単 '+(r.result.tan_yen?r.result.tan_yen.toLocaleString()+'円':'-')+' / 3連複 '+(r.result.fuku_yen?r.result.fuku_yen.toLocaleString()+'円':'-')+')</div>'}
-    div.innerHTML='<div class="head">'+r.place_name+' '+r.rno+'R</div><div class="sub">自信度 '+(r.cov_tan*100).toFixed(0)+'% / 並び '+r.lines+'</div>'+res+
-      '<div class="comment">'+r.comment+'</div>'+
-      '<table><tr><th>車</th><th>選手</th><th>府県</th><th>級</th><th>ライン</th><th>1着確率</th></tr>'+riders+'</table>'+
-      combosHtml(r,'fuku')+combosHtml(r,'tan');
-    $('#list').appendChild(div);
-    calc(r,'tan');calc(r,'fuku');
+
+function venues() {
+  const m = new Map();
+  DAY.races.forEach(r => {
+    const v = m.get(r.place) || {name: r.place_name, star: false};
+    if (isStar(r)) v.star = true;
+    m.set(r.place, v);
   });
+  return [...m.entries()].sort((a, b) => a[0] - b[0]);
 }
-document.addEventListener('input',e=>{
-  const t=e.target;
-  if(t.classList&&t.classList.contains('odds')){
-    localStorage.setItem('o_'+t.dataset.id+'_'+t.dataset.kind+'_'+t.dataset.i,t.value);
-    const r=races.find(x=>x.id===t.dataset.id);
-    if(r)calc(r,t.dataset.kind);
+
+function renderSummary() {
+  const done = DAY.races.filter(r => r.result);
+  const ht = done.filter(r => r.result.hit_tan).length;
+  const hf = done.filter(r => r.result.hit_fuku).length;
+  $("#sum").textContent = `全${DAY.races.length}R 確定${done.length}R ／ 3連複5点的中 ${hf} ／ 3連単10点的中 ${ht}`;
+}
+
+function renderVenues() {
+  $("#venues").innerHTML = venues().map(([p, v]) =>
+    `<button class="chip ${v.star ? "star" : ""} ${p === SV ? "sel" : ""}" data-v="${p}">${esc(v.name)}</button>`).join("");
+}
+
+function raceList() {
+  return DAY.races.filter(r => r.place === SV).sort((a, b) => a.rno - b.rno);
+}
+
+function renderTiles() {
+  $("#tiles").innerHTML = raceList().map(r => {
+    const s = status(r);
+    return `<div class="tile ${s} ${isStar(r) ? "star" : ""} ${r.rno === SR ? "sel" : ""}" data-r="${r.rno}">
+<div class="rn">${isStar(r) ? "★" : ""}${r.rno}R</div>
+<div class="cl">締切 ${esc(r.close || "--:--")}</div>
+<div class="cf">自信度 ${conf(r)}</div>
+<div class="st">${stText(r, s)}</div></div>`;
+  }).join("");
+}
+
+function buy(r, type, list, label) {
+  const act = r.result ? (type === "f" ? r.result.order.slice().sort((a, b) => a - b).join("-") : r.result.order.join("-")) : null;
+  const rows = list.map(b => {
+    const c = b.c.join("-");
+    const k = [DAY.date, r.place, r.rno, type, c].join("|");
+    const mark = act && act === c ? ' <span class="hit">◎的中</span>' : "";
+    return `<tr><td>${c}${mark}</td><td>${pct(b.p)}</td><td><input type="number" step="0.1" inputmode="decimal" data-k="${esc(k)}" data-p="${b.p}" value="${esc(localStorage.getItem(k) || "")}"></td></tr>`;
+  }).join("");
+  return `<div class="buy"><b>${label}</b><table><tr><th>買い目</th><th>確率</th><th>オッズ</th></tr>${rows}</table><div class="sumline"></div></div>`;
+}
+
+function calc(box) {
+  let inv = 0, hp = 0, n = 0;
+  const ins = box.querySelectorAll("input");
+  ins.forEach(i => {
+    const o = parseFloat(i.value), p = parseFloat(i.dataset.p);
+    if (o > 0) { inv += 1 / o; hp += p; n++; }
+  });
+  const out = box.querySelector(".sumline");
+  if (!n) { out.textContent = "オッズを入力すると合成オッズを表示"; return; }
+  const syn = 1 / inv;
+  out.textContent = `入力${n}/${ins.length}点 的中率${(hp * 100).toFixed(1)}% 合成${syn.toFixed(1)}倍 期待回収率${(hp * syn * 100).toFixed(0)}%`;
+}
+
+function renderDetail() {
+  const r = raceList().find(x => x.rno === SR);
+  if (!r) { $("#detail").innerHTML = ""; return; }
+  const riders = r.riders.map(x => {
+    const ln = x.line != null ? `${x.line}-${x.pos == null ? "" : x.pos}` : "";
+    const note = x.note ? `<tr><td colspan="7" class="cm">${esc(x.note)}</td></tr>` : "";
+    return `<tr><td>${x.car}</td><td>${esc(x.name)}<br><span class="cm">${esc(x.pref || "")}</span></td><td>${esc(x.grade || "")}</td><td>${esc(x.style || "")}</td><td>${x.score == null ? "" : esc(x.score)}</td><td>${x.p}%</td><td>${ln}</td></tr>${note}`;
+  }).join("");
+  let res = "";
+  if (r.result) {
+    res = `<div>結果 <b>${r.result.order.join("-")}</b> ／ 3連複5点:${r.result.hit_fuku ? '<span class="hit">的中 ' + yen(r.result.fuku_yen) + "</span>" : "ハズレ"} ／ 3連単10点:${r.result.hit_tan ? '<span class="hit">的中 ' + yen(r.result.tan_yen) + "</span>" : "ハズレ"}</div>`;
+  }
+  $("#detail").innerHTML = `<div class="card">
+<h2>${esc(r.place_name)} ${r.rno}R <span class="cm">締切 ${esc(r.close || "--:--")}／発走 ${esc(r.start || "--:--")}</span></h2>
+<div class="lines">並び <b>${esc(r.lines)}</b></div>
+<div class="cm">${esc(r.comment)}</div>
+<table><tr><th>車</th><th>選手</th><th>級班</th><th>脚質</th><th>得点</th><th>1着</th><th>ライン</th></tr>${riders}</table>
+${res}
+${buy(r, "f", r.fuku, "3連複 5点")}
+${buy(r, "t", r.tan, "3連単 10点")}
+</div>`;
+  document.querySelectorAll(".buy").forEach(calc);
+}
+
+function pickDefault() {
+  const vs = venues();
+  if (!vs.some(v => v[0] === SV)) SV = vs.length ? vs[0][0] : null;
+  const rs = raceList();
+  if (!rs.some(r => r.rno === SR)) {
+    const nx = rs.find(r => !r.result);
+    SR = nx ? nx.rno : (rs.length ? rs[0].rno : null);
+  }
+}
+
+function render() {
+  renderSummary();
+  pickDefault();
+  renderVenues();
+  renderTiles();
+  renderDetail();
+}
+
+async function loadDay(d, force) {
+  const t = await jget("data/" + d + ".json");
+  if (!force && t === LAST && d === CUR) return;
+  if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+  LAST = t; CUR = d;
+  DAY = JSON.parse(t);
+  render();
+  $("#upd").textContent = "更新 " + new Date().toLocaleTimeString("ja-JP");
+}
+
+document.addEventListener("click", e => {
+  const v = e.target.closest("[data-v]");
+  if (v) { SV = +v.dataset.v; SR = null; render(); return; }
+  const t = e.target.closest(".tile");
+  if (t) { SR = +t.dataset.r; renderTiles(); renderDetail(); }
+});
+document.addEventListener("input", e => {
+  if (e.target.matches(".buy input")) {
+    localStorage.setItem(e.target.dataset.k, e.target.value);
+    calc(e.target.closest(".buy"));
   }
 });
-init();
+
+async function init() {
+  INDEX = JSON.parse(await jget("data/index.json"));
+  $("#day").innerHTML = INDEX.map(x => `<option value="${x.date}">${x.date}</option>`).join("");
+  $("#day").onchange = e => { SV = null; SR = null; loadDay(e.target.value, true); };
+  if (INDEX.length) await loadDay(INDEX[0].date, true);
+  setInterval(() => { if (CUR) loadDay($("#day").value).catch(() => {}); renderTiles(); }, 120000);
+}
+init().catch(e => { $("#detail").textContent = "読み込みエラー: " + e.message; });
 </script>
 </body>
 </html>
