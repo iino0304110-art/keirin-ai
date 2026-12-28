@@ -9,6 +9,7 @@
 body{margin:0;padding:10px;background:#15171c;color:#e8e8e8;font-family:-apple-system,sans-serif;font-size:14px}
 h1{font-size:17px;margin:2px 0 8px}
 h3{font-size:14px;margin:12px 0 4px}
+a{color:#6cd}
 select,button,input{font-size:14px}
 .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sum{font-size:12px;color:#aab;margin:6px 0;line-height:1.6}
@@ -44,28 +45,18 @@ select,button,input{font-size:14px}
 table{border-collapse:collapse;width:100%;margin:6px 0}
 th,td{border-bottom:1px solid #333;padding:4px;text-align:left;font-size:12px}
 th{color:#99a;font-weight:normal}
-tr.ok td{background:#1f3a24}
-tr.pick,tr.pickh{cursor:pointer}
 input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;border-radius:6px;padding:3px}
 .sumline{font-weight:bold;color:#6cd;font-size:13px;min-height:18px}
 .hit{color:#7df08e;font-weight:bold}
 .cm{color:#9a9fb0;font-size:12px}
 .note{font-size:12px;color:#99a;margin-top:10px}
-details{margin:8px 0;background:#1f2229;border-radius:10px;padding:8px}
-summary{font-weight:bold}
-.bar{display:flex;align-items:center;gap:6px;margin:3px 0;font-size:12px}
-.bar .nm{flex:0 0 150px}
-.bar .bx{flex:1;background:#2a2d35;border-radius:4px;height:12px}
-.bar .bx i{display:block;height:12px;border-radius:4px;background:#2aa6c9}
-.bar.ln .bx i{background:#d8e03a}
-.bar .v{flex:0 0 42px;text-align:right}
 .lnbox{border:1px solid #d8e03a55;border-radius:10px;padding:6px;margin:6px 0}
 .hhbox{border:1px solid #e08a3a88;border-radius:10px;padding:6px;margin:8px 0}
 </style>
 </head>
 <body>
 <h1>競輪分析AI</h1>
-<div class="top"><select id="day"></select><span id="upd" class="cm"></span></div>
+<div class="top"><select id="day"></select><span id="upd" class="cm"></span><a href="verify.html">検証・設定ページ →</a></div>
 <div class="sum" id="sum"></div>
 
 <div class="frame" id="confframe">
@@ -80,31 +71,11 @@ summary{font-weight:bold}
   <div class="row" id="hhtiles"></div>
 </div>
 
-<details id="bt">
-  <summary>検証・条件設定</summary>
-  <div style="margin-top:8px"><b>自信レース</b><br>
-    対象 <select id="ctype"><option value="f">3連複5点</option><option value="t">3連単10点</option></select>
-    カバー率 <input id="cth" type="number" step="0.01" min="0" max="1"> 以上
-  </div>
-  <div class="cm">カバー率 = 上位の買い目の確率の合計。100円均等買い = 各買い目に100円ずつ。表の行を押すと、その値を条件にします。緑の行は、的中50%以上・回収80%以上・10R以上です。</div>
-  <div id="bttable" class="cm">開くと読み込みます</div>
-  <div style="margin-top:12px"><b>先頭同士レース</b><br>
-    先頭2人の1・2着の確率 <input id="hth" type="number" step="0.01" min="0" max="1"> 以上
-  </div>
-  <div class="cm">先頭=各ラインの先頭(単騎を含む)。その中で1・2着になる確率が一番高い2人に、3着を流す3連単です。緑の行は、回収80%以上・10R以上です。</div>
-  <div id="bthtable" class="cm">開くと読み込みます</div>
-</details>
-
-<details id="imp">
-  <summary>予想に効いている特徴量</summary>
-  <div id="imptable" class="cm">開くと読み込みます</div>
-</details>
-
 <h3>各場</h3>
 <div class="row" id="venues"></div>
 <div class="row" id="tiles"></div>
 <div id="detail"></div>
-<div class="note">分析・シミュレーション用です。締切は発走の5分前で表示しています。的中率・回収率は、過去の結果での集計で、今後を保証しません。</div>
+<div class="note">分析・シミュレーション用です。締切は発走の5分前で表示しています。的中率・回収率は、過去の結果での集計で、今後を保証しません。自信レースの条件は、検証・設定ページで変えられます。</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -114,8 +85,8 @@ const yen = x => x == null ? "" : Number(x).toLocaleString() + "円";
 const nf = (x, d) => x == null ? "-" : Number(x).toFixed(d == null ? 0 : d);
 const PTS = {f: 5, t: 10};
 const TNAME = {f: "3連複5点", t: "3連単10点"};
-let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "", HIST = null, IMP = null;
-let CFG = Object.assign({type: "f", th: 0.5, hth: 0.2}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
+let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "";
+const CFG = Object.assign({type: "f", th: 0.5, hth: 0.2}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
 
 const jst = () => new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Tokyo"}));
 const todayStr = () => { const d = jst(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -358,55 +329,6 @@ function render() {
   renderDetail();
 }
 
-async function loadHist() {
-  const ds = INDEX.filter(x => x.n_done > 0).slice(0, 30).map(x => x.date);
-  const arr = await Promise.all(ds.map(d => jget("data/" + d + ".json").then(t => JSON.parse(t).races).catch(() => [])));
-  HIST = arr.flat();
-  renderBT();
-}
-
-function renderBT() {
-  if (!HIST) return;
-  const t = CFG.type;
-  const days = new Set(HIST.map(r => r.id.slice(0, 10))).size;
-  let h = `<div>対象 ${TNAME[t]} ／ 集計 直近${days}日 ${HIST.filter(r => r.result).length}R</div>`;
-  h += `<table><tr><th>カバー率</th><th>レース</th><th>的中率</th><th>回収率</th></tr>`;
-  for (let th = 0.20; th <= 0.801; th += 0.05) {
-    const sel = HIST.filter(r => r.result && covOf(r, t) >= th - 1e-9);
-    const a = agg(sel, t);
-    if (!a.n) continue;
-    const hr = a.h / a.n, roi = a.pay / a.stake;
-    const ok = hr >= 0.5 && roi >= 0.8 && a.n >= 10;
-    h += `<tr class="pick ${ok ? "ok" : ""}" data-th="${th.toFixed(2)}"><td>${Math.round(th * 100)}%以上</td><td>${a.n}</td><td>${(hr * 100).toFixed(0)}%</td><td>${(roi * 100).toFixed(0)}%</td></tr>`;
-  }
-  h += "</table>";
-  $("#bttable").innerHTML = h;
-
-  let g = `<table><tr><th>先頭ペア1・2着</th><th>レース</th><th>的中率</th><th>回収率</th></tr>`;
-  for (let th = 0.05; th <= 0.601; th += 0.05) {
-    const sel = HIST.filter(r => r.result && r.hh && r.hh.p >= th - 1e-9);
-    const a = agg(sel, "h");
-    if (!a.n) continue;
-    const hr = a.h / a.n, roi = a.pay / a.stake;
-    const ok = roi >= 0.8 && a.n >= 10;
-    g += `<tr class="pickh ${ok ? "ok" : ""}" data-th="${th.toFixed(2)}"><td>${Math.round(th * 100)}%以上</td><td>${a.n}</td><td>${(hr * 100).toFixed(0)}%</td><td>${(roi * 100).toFixed(0)}%</td></tr>`;
-  }
-  g += "</table>";
-  $("#bthtable").innerHTML = g;
-}
-
-async function loadImp() {
-  try {
-    IMP = JSON.parse(await jget("data/importance.json"));
-  } catch (e) {
-    $("#imptable").textContent = "特徴量データがまだありません(make-site-data の実行後に表示されます)";
-    return;
-  }
-  const mx = Math.max(...IMP.items.map(x => x.imp), 1);
-  $("#imptable").innerHTML = `<div>ライン系の特徴量の寄与: <b style="color:#d8e03a">${IMP.line_share}%</b>(黄色=ライン系)</div>` +
-    IMP.items.map(x => `<div class="bar ${x.line ? "ln" : ""}"><span class="nm">${esc(x.label)}</span><span class="bx"><i style="width:${(x.imp / mx * 100).toFixed(0)}%"></i></span><span class="v">${x.imp.toFixed(1)}</span></div>`).join("");
-}
-
 async function loadDay(d, force) {
   const t = await jget("data/" + d + ".json");
   if (!force && t === LAST && d === CUR) return;
@@ -417,18 +339,7 @@ async function loadDay(d, force) {
   $("#upd").textContent = "更新 " + new Date().toLocaleTimeString("ja-JP");
 }
 
-function saveCfg() {
-  localStorage.setItem("cfg", JSON.stringify(CFG));
-  $("#ctype").value = CFG.type;
-  $("#cth").value = CFG.th;
-  $("#hth").value = CFG.hth;
-}
-
 document.addEventListener("click", e => {
-  const pk = e.target.closest("tr.pick");
-  if (pk) { CFG.th = parseFloat(pk.dataset.th); saveCfg(); if (DAY) render(); renderBT(); return; }
-  const ph = e.target.closest("tr.pickh");
-  if (ph) { CFG.hth = parseFloat(ph.dataset.th); saveCfg(); if (DAY) render(); renderBT(); return; }
   const t = e.target.closest(".tile");
   if (t) { SV = +t.dataset.v; SR = +t.dataset.r; render(); $("#detail").scrollIntoView({behavior: "smooth"}); return; }
   const v = e.target.closest(".chip");
@@ -440,14 +351,8 @@ document.addEventListener("input", e => {
     calc(e.target.closest(".buy"));
   }
 });
-$("#ctype").onchange = e => { CFG.type = e.target.value; saveCfg(); if (DAY) render(); renderBT(); };
-$("#cth").onchange = e => { CFG.th = parseFloat(e.target.value) || 0; saveCfg(); if (DAY) render(); };
-$("#hth").onchange = e => { CFG.hth = parseFloat(e.target.value) || 0; saveCfg(); if (DAY) render(); };
-$("#bt").addEventListener("toggle", () => { if ($("#bt").open && !HIST) loadHist(); });
-$("#imp").addEventListener("toggle", () => { if ($("#imp").open && !IMP) loadImp(); });
 
 async function init() {
-  saveCfg();
   INDEX = JSON.parse(await jget("data/index.json"));
   $("#day").innerHTML = INDEX.map(x => `<option value="${x.date}">${x.date}</option>`).join("");
   $("#day").onchange = e => { SV = null; SR = null; loadDay(e.target.value, true); };
