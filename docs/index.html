@@ -49,6 +49,13 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 .note{font-size:12px;color:#99a;margin-top:10px}
 details{margin:8px 0;background:#1f2229;border-radius:10px;padding:8px}
 summary{font-weight:bold}
+.bar{display:flex;align-items:center;gap:6px;margin:3px 0;font-size:12px}
+.bar .nm{flex:0 0 150px}
+.bar .bx{flex:1;background:#2a2d35;border-radius:4px;height:12px}
+.bar .bx i{display:block;height:12px;border-radius:4px;background:#2aa6c9}
+.bar.ln .bx i{background:#d8e03a}
+.bar .v{flex:0 0 42px;text-align:right}
+.lnbox{border:1px solid #d8e03a55;border-radius:10px;padding:6px;margin:6px 0}
 </style>
 </head>
 <body>
@@ -72,6 +79,11 @@ summary{font-weight:bold}
   <div id="bttable" class="cm">開くと読み込みます</div>
 </details>
 
+<details id="imp">
+  <summary>予想に効いている特徴量</summary>
+  <div id="imptable" class="cm">開くと読み込みます</div>
+</details>
+
 <h3>各場</h3>
 <div class="row" id="venues"></div>
 <div class="row" id="tiles"></div>
@@ -83,9 +95,10 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct = x => (x * 100).toFixed(1) + "%";
 const yen = x => x == null ? "" : Number(x).toLocaleString() + "円";
+const nf = (x, d) => x == null ? "-" : Number(x).toFixed(d == null ? 0 : d);
 const PTS = {f: 5, t: 10};
 const TNAME = {f: "3連複5点", t: "3連単10点"};
-let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "", HIST = null;
+let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "", HIST = null, IMP = null;
 let CFG = JSON.parse(localStorage.getItem("cfg") || "null") || {type: "f", th: 0.5};
 
 const jst = () => new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Tokyo"}));
@@ -114,7 +127,7 @@ function agg(rs, type) {
   });
   return {n, h, stake, pay};
 }
-const aggText = (a) => a.n ? `${a.n}R中${a.h}的中(${(a.h / a.n * 100).toFixed(0)}%) 回収率${(a.pay / a.stake * 100).toFixed(0)}%(投資${a.stake.toLocaleString()}円→${a.pay.toLocaleString()}円)` : "確定レースなし";
+const aggText = a => a.n ? `${a.n}R中${a.h}的中(${(a.h / a.n * 100).toFixed(0)}%) 回収率${(a.pay / a.stake * 100).toFixed(0)}%(投資${a.stake.toLocaleString()}円→${a.pay.toLocaleString()}円)` : "確定レースなし";
 
 function status(r) {
   if (r.result) return (r.result.hit_tan || r.result.hit_fuku) ? "hit" : "miss";
@@ -217,13 +230,22 @@ function calc(box) {
   out.textContent = `入力${n}/${ins.length}点 的中率${(hp * 100).toFixed(1)}% 合成${syn.toFixed(1)}倍 期待回収率${(hp * syn * 100).toFixed(0)}%`;
 }
 
+function lineBlock(r) {
+  if (!r.linfo || !r.linfo.length) return '<div class="cm">ライン情報なし</div>';
+  const rows = r.linfo.map(l => `<tr><td><b>${l.cars.join("-")}</b></td><td>${nf(l.elo)}</td><td>${nf(l.head_elo)}</td><td>${l.head_B == null ? "-" : nf(l.head_B * 100) + "%"}</td><td>${nf(l.gap)}</td><td>${nf(l.rank)}位</td></tr>`).join("");
+  return `<div class="lnbox"><b>ライン分析</b><table><tr><th>並び</th><th>平均の強さ</th><th>先頭の強さ</th><th>先頭B率</th><th>他ラインとの差</th><th>順位</th></tr>${rows}</table></div>`;
+}
+
 function renderDetail() {
   const r = raceList().find(x => x.rno === SR);
   if (!r) { $("#detail").innerHTML = ""; return; }
   const riders = r.riders.map(x => {
+    const f = x.f || {};
     const ln = x.line != null ? `${x.line}-${x.pos == null ? "" : x.pos}` : "";
-    const note = x.note ? `<tr><td colspan="7" class="cm">${esc(x.note)}</td></tr>` : "";
-    return `<tr><td>${x.car}</td><td>${esc(x.name)}<br><span class="cm">${esc(x.pref || "")}</span></td><td>${esc(x.grade || "")}</td><td>${esc(x.style || "")}</td><td>${x.score == null ? "" : esc(x.score)}</td><td>${x.p}%</td><td>${ln}</td></tr>${note}`;
+    const note = x.note ? `<tr><td colspan="10" class="cm">${esc(x.note)}</td></tr>` : "";
+    const bb = f.B == null ? "-" : nf(f.B * 100) + "%";
+    const t3 = f.top3 == null ? "-" : nf(f.top3 * 100) + "%";
+    return `<tr><td>${x.car}</td><td>${esc(x.name)}<br><span class="cm">${esc(x.pref || "")}</span></td><td>${esc(x.grade || "")}</td><td>${esc(x.style || "")}</td><td>${x.score == null ? "" : esc(x.score)}</td><td>${x.p}%</td><td>${nf(f.elo)}<br><span class="cm">${x.elo_rank}位</span></td><td>${nf(f.rec5, 1)}</td><td>${t3}<br><span class="cm">B${bb}</span></td><td>${ln}</td></tr>${note}`;
   }).join("");
   let res = "";
   if (r.result) {
@@ -236,8 +258,10 @@ function renderDetail() {
   $("#detail").innerHTML = `<div class="card">
 <h2>${isStar(r) ? "★" : ""}${esc(r.place_name)} ${r.rno}R <span class="cm">締切 ${esc(r.close || "--:--")}／発走 ${esc(r.start || "--:--")}</span></h2>
 <div class="lines">並び <b>${esc(r.lines)}</b></div>
+${lineBlock(r)}
 <div class="cm">${esc(r.comment)}</div>
-<table><tr><th>車</th><th>選手</th><th>級班</th><th>脚質</th><th>得点</th><th>1着</th><th>ライン</th></tr>${riders}</table>
+<table><tr><th>車</th><th>選手</th><th>級班</th><th>脚質</th><th>得点</th><th>1着</th><th>強さ</th><th>直近5走</th><th>3連対率</th><th>ライン</th></tr>${riders}</table>
+<div class="cm">強さ=Elo(順位はレース内)、直近5走=平均着順、B=先行率、ライン=ライン番号-順番</div>
 ${res}
 ${buy(r, "f", r.fuku, "3連複 5点")}
 ${buy(r, "t", r.tan, "3連単 10点")}
@@ -288,6 +312,18 @@ function renderBT() {
   $("#bttable").innerHTML = h;
 }
 
+async function loadImp() {
+  try {
+    IMP = JSON.parse(await jget("data/importance.json"));
+  } catch (e) {
+    $("#imptable").textContent = "特徴量データがまだありません(make-site-data の実行後に表示されます)";
+    return;
+  }
+  const mx = Math.max(...IMP.items.map(x => x.imp), 1);
+  $("#imptable").innerHTML = `<div>ライン系の特徴量の寄与: <b style="color:#d8e03a">${IMP.line_share}%</b>(黄色=ライン系)</div>` +
+    IMP.items.map(x => `<div class="bar ${x.line ? "ln" : ""}"><span class="nm">${esc(x.label)}</span><span class="bx"><i style="width:${(x.imp / mx * 100).toFixed(0)}%"></i></span><span class="v">${x.imp.toFixed(1)}</span></div>`).join("");
+}
+
 async function loadDay(d, force) {
   const t = await jget("data/" + d + ".json");
   if (!force && t === LAST && d === CUR) return;
@@ -321,6 +357,7 @@ document.addEventListener("input", e => {
 $("#ctype").onchange = e => { CFG.type = e.target.value; saveCfg(); if (DAY) render(); renderBT(); };
 $("#cth").onchange = e => { CFG.th = parseFloat(e.target.value) || 0; saveCfg(); if (DAY) render(); };
 $("#bt").addEventListener("toggle", () => { if ($("#bt").open && !HIST) loadHist(); });
+$("#imp").addEventListener("toggle", () => { if ($("#imp").open && !IMP) loadImp(); });
 
 async function init() {
   saveCfg();
