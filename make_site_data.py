@@ -151,27 +151,49 @@ def head_pair(cars, p, riders):
              if r["pos"] == 1 and r["size"] is not None and (r["size"] >= 2 or HEAD_SOLO)]
     if len(heads) < 2:
         return None
+    second = {}
+    for k, r in enumerate(riders):
+        if r["pos"] == 2 and r["line"] is not None:
+            second[r["line"]] = k
+
+    def tri(i, j, x):
+        d2 = max(1e-6, 1 - p[i] - p[j])
+        return p[i] * p[j] / max(1e-6, 1 - p[i]) * p[x] / d2
+
     best = None
     for i, j in combinations(heads, 2):
-        pij = p[i] * p[j] / max(1e-6, 1 - p[i]) + p[j] * p[i] / max(1e-6, 1 - p[j])
-        if best is None or pij > best[0]:
-            best = (pij, i, j)
-    _, i, j = best
+        S = []
+        for h in (i, j):
+            ln = riders[h]["line"]
+            if ln in second and second[ln] not in (i, j) and second[ln] not in S:
+                S.append(second[ln])
+        if not S:
+            continue
+        p2 = sum(tri(i, j, x) + tri(j, i, x) for x in S)
+        if best is None or p2 > best[0]:
+            best = (p2, i, j, S)
+    if best is None:
+        return None
+    p2, i, j, S = best
     ci, cj = cars[i], cars[j]
-    t3, f3 = [], []
+    t, f = [], []
+    for x in S:
+        p1, p2x = tri(i, j, x), tri(j, i, x)
+        t.append({"c": [ci, cj, cars[x]], "p": round(float(p1), 4)})
+        t.append({"c": [cj, ci, cars[x]], "p": round(float(p2x), 4)})
+        f.append({"c": sorted([ci, cj, cars[x]]), "p": round(float(p1 + p2x), 4)})
+    t.sort(key=lambda z: -z["p"])
+    f.sort(key=lambda z: -z["p"])
+    ta = []
     for x in range(len(cars)):
         if x in (i, j):
             continue
-        d2 = max(1e-6, 1 - p[i] - p[j])
-        p1 = p[i] * p[j] / max(1e-6, 1 - p[i]) * p[x] / d2
-        p2 = p[j] * p[i] / max(1e-6, 1 - p[j]) * p[x] / d2
-        t3.append({"c": [ci, cj, cars[x]], "p": round(float(p1), 4)})
-        t3.append({"c": [cj, ci, cars[x]], "p": round(float(p2), 4)})
-        f3.append({"c": sorted([ci, cj, cars[x]]), "p": round(float(p1 + p2), 4)})
-    t3.sort(key=lambda z: -z["p"])
-    f3.sort(key=lambda z: -z["p"])
-    return {"pair": [ci, cj], "p": round(float(sum(z["p"] for z in t3)), 4),
-            "heads": [cars[k] for k in heads], "t": t3, "f": f3}
+        ta.append({"c": [ci, cj, cars[x]], "p": round(float(tri(i, j, x)), 4)})
+        ta.append({"c": [cj, ci, cars[x]], "p": round(float(tri(j, i, x)), 4)})
+    ta.sort(key=lambda z: -z["p"])
+    return {"pair": [ci, cj], "p": round(float(p2), 4), "heads": [cars[k] for k in heads],
+            "seconds": [cars[x] for x in S], "t": t, "f": f,
+            "pa": round(float(sum(z["p"] for z in ta)), 4), "ta": ta}
 
 
 def iv(x):
@@ -257,7 +279,8 @@ for race, gg in ev.groupby("race", sort=False):
         f"上位10点で3連単の{cov_tan * 100:.0f}%、上位5点で3連複の{cov_fuku * 100:.0f}%をカバーし、自信度は{label(cov_tan)}です。"
     )
     if hh:
-        comment += f"先頭同士は{hh['pair'][0]}-{hh['pair'][1]}の1・2着が{hh['p'] * 100:.0f}%。"
+        comment += (f"先頭同士は{hh['pair'][0]}-{hh['pair'][1]}の1・2着で、3着は番手"
+                    f"{'・'.join(map(str, hh['seconds']))}となる確率が{hh['p'] * 100:.0f}%。")
 
     key = (int(f0["場"]), f0["日付"], int(f0["rno"]))
     result = None
