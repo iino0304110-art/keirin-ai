@@ -7,8 +7,9 @@ from itertools import permutations
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.inspection import permutation_importance
 
-from keirin_features import FULL4, df, norm, read_dir
+from keirin_features import FULL4, LINE, df, norm, read_dir
 
 SITE_START = "2026-10-13"
 ALPHA = 0.7
@@ -26,6 +27,32 @@ VENUE_NAMES = {
     71: "高松", 73: "小松島", 74: "高知", 75: "松山",
     81: "小倉", 83: "久留米", 84: "武雄", 85: "佐世保", 86: "別府", 87: "熊本",
 }
+LABELS = {
+    "age": "年齢", "kibetsu": "期別", "grade": "級班", "num": "車番", "場": "競輪場", "nr": "出走数",
+    "n": "経験レース数", "rec5": "直近5走の平均着順", "r_top3": "3連対率", "rec10_top3": "直近10走の3連対率",
+    "r_win": "勝率", "r_isB": "先行(B)率", "r_isS": "スタート(S)率", "r_isNige": "逃げ率",
+    "r_isMakuri": "捲り率", "r_isSashi": "差し率", "r_isMark": "マーク率", "elo": "強さ(Elo)",
+    "mates": "同県の仲間の数", "lines": "府県数", "mate_elo": "同県の仲間の強さ", "is_front": "同県内の先行役",
+    "race_B": "レースのB率合計", "pref_code": "府県", "agari3": "上り(直近3走)", "agari10": "上り(直近10走)",
+    "rest": "休養日数", "rec10_B": "直近10走のB率", "v_n": "この場の出走数", "v_top3": "この場の3連対率",
+    "elo_f": "直近重視の強さ", "elo_gap": "最強との強さ差", "elo_std": "強さのばらつき", "mate_top3": "同県の仲間の3連対率",
+    "line_no": "ライン番号", "pos": "ライン内の順番", "line_size": "ライン人数", "lap_pos": "周回順",
+    "is_head": "ライン先頭", "is_solo": "単騎", "n_lines": "ライン数", "r_isHead": "先頭になる率",
+    "line_elo_mean": "ラインの平均の強さ", "line_top3_mean": "ラインの平均3連対率", "head_elo": "先頭の強さ",
+    "head_B": "先頭のB率", "gap_head": "先頭との強さ差", "line_rank": "ラインの強さ順位",
+    "df_line_elo": "ラインの強さ(平均との差)", "line_gap_best": "最強の他ラインとの差",
+    "line_B_sum": "ラインのB率合計", "line_nige_sum": "ラインの逃げ率合計", "line_elo_max": "ライン最強者の強さ",
+    "line_pref_same": "ライン内の同県の仲間", "is_second": "2番手", "is_third": "3番手",
+}
+
+
+def label_of(f):
+    if f.startswith("rk_"):
+        return LABELS.get(f[3:], f[3:]) + "(順位)"
+    if f.startswith("df_") and f != "df_line_elo":
+        return LABELS.get(f[3:], f[3:]) + "(平均差)"
+    return LABELS.get(f, f)
+
 
 PAT = re.compile(r"(\d+(?:[-=]\d+)+)\s*([\d,]+)円")
 
@@ -41,6 +68,13 @@ def parse_pay(s, ordered):
 
 def sv(x):
     return None if x is None or pd.isna(x) else x
+
+
+def fv(row, k, nd=2):
+    v = row.get(k)
+    if v is None or pd.isna(v):
+        return None
+    return round(float(v), nd)
 
 
 def close_of(start):
@@ -76,6 +110,21 @@ m = HistGradientBoostingClassifier(
 )
 m.fit(train[FULL4], train["win"])
 ev["pw"] = m.predict_proba(ev[FULL4])[:, 1]
+
+os.makedirs("docs/data", exist_ok=True)
+base_ev = ev[ev["live"] == 0]
+if len(base_ev) > 1000 and base_ev["win"].nunique() > 1:
+    samp = base_ev.sample(min(15000, len(base_ev)), random_state=0)
+    pi = permutation_importance(m, samp[FULL4], samp["win"], scoring="roc_auc", n_repeats=2, random_state=0)
+    vals = np.clip(pi.importances_mean, 0, None)
+    tot = float(vals.sum()) or 1.0
+    items = [{"f": f, "label": label_of(f), "line": f in LINE, "imp": round(float(v) / tot * 100, 2)}
+             for f, v in zip(FULL4, vals)]
+    items.sort(key=lambda x: -x["imp"])
+    share = round(sum(x["imp"] for x in items if x["line"]), 1)
+    with open("docs/data/importance.json", "w", encoding="utf-8") as fp:
+        json.dump({"line_share": share, "items": items[:30]}, fp, ensure_ascii=False)
+    print("importance written, line share", share)
 
 
 def adj(pw, a):
@@ -131,6 +180,14 @@ for race, gg in ev.groupby("race", sort=False):
             "line": iv(row["line_no"]), "pos": iv(row["pos"]), "size": iv(row["line_size"]),
             "p": round(float(p[k]) * 100, 1), "elo_rank": int(elo_rank[k]),
             "style": sv(row.get("脚質")), "score": sv(row.get("競走得点")), "note": sv(row.get("コメント")),
+            "f": {
+                "elo": fv(row, "elo", 0), "rec5": fv(row, "rec5", 1), "top3": fv(row, "r_top3", 2),
+                "B": fv(row, "r_isB", 2), "nige": fv(row, "r_isNige", 2), "makuri": fv(row, "r_isMakuri", 2),
+                "win": fv(row, "r_win", 2), "n": fv(row, "n", 0), "mates": fv(row, "mates", 0),
+                "lem": fv(row, "line_elo_mean", 0), "hel": fv(row, "head_elo", 0), "gh": fv(row, "gap_head", 0),
+                "lr": fv(row, "line_rank", 0), "lgb": fv(row, "line_gap_best", 0),
+                "lB": fv(row, "line_B_sum", 2), "lps": fv(row, "line_pref_same", 0),
+            },
         })
 
     groups = {}
@@ -141,6 +198,16 @@ for race, gg in ev.groupby("race", sort=False):
         "-".join(str(x["car"]) for x in sorted(v, key=lambda z: z["pos"] if z["pos"] is not None else 9))
         for _, v in sorted(groups.items())
     ) or "不明"
+    linfo = []
+    for ln_no, v in sorted(groups.items()):
+        vv = sorted(v, key=lambda z: z["pos"] if z["pos"] is not None else 9)
+        fr = vv[0]["f"]
+        linfo.append({"cars": [x["car"] for x in vv], "elo": fr["lem"], "head_elo": fr["hel"],
+                      "head_B": None, "rank": fr["lr"], "gap": fr["lgb"], "B": fr["lB"]})
+    for item, (ln_no, v) in zip(linfo, sorted(groups.items())):
+        hd = gg[(gg["line_no"] == ln_no) & (gg["pos"] == 1)]
+        if len(hd):
+            item["head_B"] = fv(hd.iloc[0], "r_isB", 2)
 
     order = sorted(range(len(riders)), key=lambda i: -riders[i]["p"])
     a, b = riders[order[0]], riders[order[1]]
@@ -176,13 +243,12 @@ for race, gg in ev.groupby("race", sort=False):
         "rno": int(f0["rno"]), "start": start, "close": close_of(start),
         "cov_tan": round(cov_tan, 4), "cov_fuku": round(cov_fuku, 4),
         "live": is_live,
-        "riders": riders, "lines": lines_text, "comment": comment,
+        "riders": riders, "lines": lines_text, "linfo": linfo, "comment": comment,
         "tan": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in tan],
         "fuku": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in fk],
         "result": result,
     })
 
-os.makedirs("docs/data", exist_ok=True)
 index = []
 for d, races in sorted(by_date.items(), reverse=True):
     races.sort(key=lambda r: (r["place"], r["rno"]))
