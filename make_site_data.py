@@ -12,6 +12,7 @@ from keirin_features import FULL4, df, norm, read_dir
 
 SITE_START = "2026-10-13"
 ALPHA = 0.7
+CLOSE_MIN = 5
 VENUE_NAMES = {
     11: "函館", 12: "青森", 13: "いわき平",
     21: "弥彦", 22: "前橋", 23: "取手", 24: "宇都宮", 25: "大宮",
@@ -41,6 +42,23 @@ def parse_pay(s, ordered):
 def sv(x):
     return None if x is None or pd.isna(x) else x
 
+
+def close_of(start):
+    if not start:
+        return None
+    h, mi = map(int, start.split(":"))
+    t = h * 60 + mi - CLOSE_MIN
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
+start_map = {}
+cdall = read_dir("cards/*.csv", "選手名")
+if not cdall.empty and "発走" in cdall.columns:
+    for rec in cdall[["日付", "場コード", "レース", "発走"]].drop_duplicates().to_dict("records"):
+        mt = re.search(r"(\d{1,2}):(\d{2})", str(rec["発走"]))
+        if mt:
+            k = (rec["日付"], int(float(rec["場コード"])), int(float(rec["レース"])))
+            start_map[k] = f"{int(mt.group(1)):02d}:{mt.group(2)}"
 
 pay = read_dir("payouts/*.csv", "三連単")
 pay_tan, pay_fuku = {}, {}
@@ -147,11 +165,16 @@ for race, gg in ev.groupby("race", sort=False):
     pt, pf = pay_tan.get(key) or {}, pay_fuku.get(key) or {}
     if len(top) == 3 and top["fin"].tolist() == [1, 2, 3]:
         o = tuple(int(x) for x in top["num"].tolist())
-        result = {"order": list(o), "tan_yen": pt.get(o), "fuku_yen": pf.get(tuple(sorted(o)))}
+        ht = o in {c for _, c in tan}
+        hf = tuple(sorted(o)) in {c for _, c in fk}
+        result = {"order": list(o), "tan_yen": pt.get(o), "fuku_yen": pf.get(tuple(sorted(o))),
+                  "hit_tan": ht, "hit_fuku": hf}
 
+    start = start_map.get((f0["日付"], int(f0["場"]), int(f0["rno"])))
     by_date.setdefault(f0["日付"], []).append({
         "id": race, "place": int(f0["場"]), "place_name": VENUE_NAMES.get(int(f0["場"]), f"場{int(f0['場'])}"),
-        "rno": int(f0["rno"]), "cov_tan": round(cov_tan, 4), "cov_fuku": round(cov_fuku, 4),
+        "rno": int(f0["rno"]), "start": start, "close": close_of(start),
+        "cov_tan": round(cov_tan, 4), "cov_fuku": round(cov_fuku, 4),
         "live": is_live,
         "riders": riders, "lines": lines_text, "comment": comment,
         "tan": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in tan],
@@ -165,8 +188,12 @@ for d, races in sorted(by_date.items(), reverse=True):
     races.sort(key=lambda r: (r["place"], r["rno"]))
     with open(f"docs/data/{d}.json", "w", encoding="utf-8") as fp:
         json.dump({"date": d, "races": races}, fp, ensure_ascii=False, separators=(",", ":"))
+    done_r = [r for r in races if r["result"]]
     index.append({"date": d, "n": len(races), "n_conf": sum(1 for r in races if r["cov_tan"] >= 0.39),
-                  "n_live": sum(1 for r in races if r["live"])})
+                  "n_live": sum(1 for r in races if r["live"]),
+                  "n_done": len(done_r),
+                  "hit_tan": sum(1 for r in done_r if r["result"].get("hit_tan")),
+                  "hit_fuku": sum(1 for r in done_r if r["result"].get("hit_fuku"))})
 with open("docs/data/index.json", "w", encoding="utf-8") as fp:
     json.dump(index, fp, ensure_ascii=False)
 print("dates", len(index), "races", sum(x["n"] for x in index))
