@@ -12,7 +12,19 @@ from keirin_features import FULL4, df, norm, read_dir
 
 SITE_START = "2026-10-13"
 ALPHA = 0.7
-VENUE_NAMES = {}
+VENUE_NAMES = {
+    11: "函館", 12: "青森", 13: "いわき平",
+    21: "弥彦", 22: "前橋", 23: "取手", 24: "宇都宮", 25: "大宮",
+    26: "西武園", 27: "京王閣", 28: "立川",
+    31: "松戸", 32: "千葉", 34: "川崎", 35: "平塚", 36: "小田原",
+    37: "伊東", 38: "静岡",
+    42: "名古屋", 43: "岐阜", 44: "大垣", 45: "豊橋", 46: "富山",
+    47: "松阪", 48: "四日市",
+    51: "福井", 53: "奈良", 54: "向日町", 55: "和歌山", 56: "岸和田",
+    61: "玉野", 62: "広島", 63: "防府",
+    71: "高松", 73: "小松島", 74: "高知", 75: "松山",
+    81: "小倉", 83: "久留米", 84: "武雄", 85: "佐世保", 86: "別府", 87: "熊本",
+}
 
 PAT = re.compile(r"(\d+(?:[-=]\d+)+)\s*([\d,]+)円")
 
@@ -24,6 +36,10 @@ def parse_pay(s, ordered):
             t = tuple(int(x) for x in re.split("[-=]", combo))
             res[t if ordered else tuple(sorted(t))] = int(yen.replace(",", ""))
     return res
+
+
+def sv(x):
+    return None if x is None or pd.isna(x) else x
 
 
 pay = read_dir("payouts/*.csv", "三連単")
@@ -81,6 +97,7 @@ for race, gg in ev.groupby("race", sort=False):
     if len(gg) < 5:
         continue
     f0 = gg.iloc[0]
+    is_live = bool(gg["live"].max() == 1)
     cars = gg["num"].tolist()
     p = adj(np.array(gg["pw"].tolist()) / gg["pw"].sum(), ALPHA)
     tan, fk = candidates(cars, p)
@@ -95,6 +112,7 @@ for race, gg in ev.groupby("race", sort=False):
             "pref": row["pref"], "grade": norm(row["級班"]),
             "line": iv(row["line_no"]), "pos": iv(row["pos"]), "size": iv(row["line_size"]),
             "p": round(float(p[k]) * 100, 1), "elo_rank": int(elo_rank[k]),
+            "style": sv(row.get("脚質")), "score": sv(row.get("競走得点")), "note": sv(row.get("コメント")),
         })
 
     groups = {}
@@ -102,7 +120,8 @@ for race, gg in ev.groupby("race", sort=False):
         if r["line"] is not None:
             groups.setdefault(r["line"], []).append(r)
     lines_text = " / ".join(
-        "-".join(str(x["car"]) for x in sorted(v, key=lambda z: z["pos"])) for _, v in sorted(groups.items())
+        "-".join(str(x["car"]) for x in sorted(v, key=lambda z: z["pos"] if z["pos"] is not None else 9))
+        for _, v in sorted(groups.items())
     ) or "不明"
 
     order = sorted(range(len(riders)), key=lambda i: -riders[i]["p"])
@@ -133,6 +152,7 @@ for race, gg in ev.groupby("race", sort=False):
     by_date.setdefault(f0["日付"], []).append({
         "id": race, "place": int(f0["場"]), "place_name": VENUE_NAMES.get(int(f0["場"]), f"場{int(f0['場'])}"),
         "rno": int(f0["rno"]), "cov_tan": round(cov_tan, 4), "cov_fuku": round(cov_fuku, 4),
+        "live": is_live,
         "riders": riders, "lines": lines_text, "comment": comment,
         "tan": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in tan],
         "fuku": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in fk],
@@ -145,7 +165,8 @@ for d, races in sorted(by_date.items(), reverse=True):
     races.sort(key=lambda r: (r["place"], r["rno"]))
     with open(f"docs/data/{d}.json", "w", encoding="utf-8") as fp:
         json.dump({"date": d, "races": races}, fp, ensure_ascii=False, separators=(",", ":"))
-    index.append({"date": d, "n": len(races), "n_conf": sum(1 for r in races if r["cov_tan"] >= 0.39)})
+    index.append({"date": d, "n": len(races), "n_conf": sum(1 for r in races if r["cov_tan"] >= 0.39),
+                  "n_live": sum(1 for r in races if r["live"])})
 with open("docs/data/index.json", "w", encoding="utf-8") as fp:
     json.dump(index, fp, ensure_ascii=False)
 print("dates", len(index), "races", sum(x["n"] for x in index))
