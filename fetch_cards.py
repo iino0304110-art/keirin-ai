@@ -1,37 +1,37 @@
-import re
+import json
+import urllib.error
+import urllib.parse
 import urllib.request
 
-UA = {"User-Agent": "Mozilla/5.0 (keirin-ai personal research)"}
 ROOT = "https://www.chariloto.com"
-
-
-def get(url):
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=30) as f:
-        return f.read().decode("utf-8", "replace")
-
-
-def show(js, kw, n=4, before=150, after=700):
-    c = 0
-    for m in re.finditer(re.escape(kw), js):
-        print("DEBUG kw", kw, "|", js[max(0, m.start() - before):m.start() + after].replace("\n", " "))
-        c += 1
-        if c >= n:
-            break
-    if c == 0:
-        print("DEBUG kw", kw, "| none")
+UA = {
+    "User-Agent": "Mozilla/5.0 (keirin-ai personal research)",
+    "X-Requested-With": "XMLHttpRequest",
+    "Accept": "application/json",
+}
 
 
 def debug():
-    h = get(ROOT + "/keirin/athletes/2026-12-27/22/1")
-    srcs = [s for s in re.findall(r'<script[^>]*src="([^"]+)"', h) if "/dist/js/" in s and "vendor" not in s]
-    print("DEBUG srcs", srcs)
-    for s in srcs:
-        url = ROOT + s if s.startswith("/") else s
-        js = get(url)
-        print("DEBUG ===", s, len(js))
-        for kw in ["richdata", "raceInfo", "race_info", "getRace", "/api/", "athletesData", "athlete_data"]:
-            show(js, kw)
+    q = urllib.parse.urlencode({"open_day": "2026-12-27", "vel_code": "22", "race_num": "1"})
+    req = urllib.request.Request(ROOT + "/api/keirin/race_info?" + q, headers=UA)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as f:
+            raw = f.read().decode("utf-8", "replace")
+            print("DEBUG status", f.status, "len", len(raw))
+    except urllib.error.HTTPError as e:
+        print("DEBUG http error", e.code, e.read().decode("utf-8", "replace")[:300])
+        return
+    data = json.loads(raw)
+    print("DEBUG keys", list(data.keys()))
+    for k, v in data.items():
+        if k != "race_athletes":
+            print("DEBUG", k, json.dumps(v, ensure_ascii=False)[:700])
+    ath = data.get("race_athletes")
+    print("DEBUG race_athletes type", type(ath).__name__, len(ath) if ath else 0)
+    if ath:
+        first = ath[0] if isinstance(ath, list) else list(ath.values())[0]
+        print("DEBUG athlete keys", list(first.keys()))
+        print("DEBUG athlete", json.dumps(first, ensure_ascii=False)[:3000])
 
 
 debug()
