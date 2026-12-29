@@ -142,7 +142,7 @@ def exacta(cars, p, k=10):
     return heapq.nlargest(k, out)
 
 
-def candidates(cars, p, k_tan=10, k_fuku=5):
+def candidates(cars, p, k_tan=10, k_fuku=10):
     tan = []
     fuku = {}
     for i, j, l in permutations(range(len(cars)), 3):
@@ -227,7 +227,8 @@ for race, gg in ev.groupby("race", sort=False):
     is_live = bool(gg["live"].max() == 1)
     cars = gg["num"].tolist()
     p = adj(np.array(gg["pw"].tolist()) / gg["pw"].sum(), ALPHA)
-    tan, fk = candidates(cars, p)
+    tan, fk10 = candidates(cars, p)
+    fk = fk10[:5]
     exa = exacta(cars, p)
     cov_tan = float(sum(t[0] for t in tan))
     cov_fuku = float(sum(t[0] for t in fk))
@@ -315,6 +316,7 @@ for race, gg in ev.groupby("race", sort=False):
         "riders": riders, "lines": lines_text, "linfo": linfo, "comment": comment,
         "tan": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in tan],
         "fuku": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in fk],
+        "fuku10": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in fk10],
         "exa": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in exa],
         "hh": hh,
         "result": result,
