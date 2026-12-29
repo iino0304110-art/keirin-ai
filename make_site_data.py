@@ -102,7 +102,8 @@ for rec in pay.to_dict("records"):
     key = (int(float(rec["場コード"])), rec["日付"], int(float(rec["レース"])))
     pay_tan[key] = parse_pay(rec.get("三連単"), True)
     pay_fuku[key] = parse_pay(rec.get("三連複"), False)
-    pay_exa[key] = parse_pay(rec.get("車単"), True)
+    ex = rec.get("車単")
+    pay_exa[key] = parse_pay(ex if isinstance(ex, str) else rec.get("2車単"), True)
 
 train = df[df["日付"] < SITE_START]
 ev = df[df["日付"] >= SITE_START].copy()
