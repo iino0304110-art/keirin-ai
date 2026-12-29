@@ -6,6 +6,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
@@ -13,7 +14,7 @@ ROOT = "https://www.chariloto.com"
 VENUES = [11, 12, 13, 21, 22, 23, 24, 25, 26, 27, 28, 31, 32, 34, 35, 36, 37, 38,
           42, 43, 44, 45, 46, 47, 48, 51, 53, 54, 55, 56, 61, 62, 63,
           71, 73, 74, 75, 81, 83, 84, 85, 86, 87]
-FIELDS = ["場コード", "日付", "レース", "2枠複", "2枠単", "2車複", "2車単", "三連複", "三連単", "ワイド"]
+FIELDS = ["場コード", "日付", "レース", "枠連複", "枠連単", "車複", "車単", "三連複", "三連単", "ワイド"]
 SLEEP = 1.0
 
 
@@ -36,7 +37,7 @@ def s(x):
     return "" if pd.isna(x) else str(x).strip()
 
 
-def parse_page(html, vel, date):
+def parse_page(html, vel, date_s):
     try:
         tables = pd.read_html(io.StringIO(html))
     except Exception:
@@ -47,13 +48,13 @@ def parse_page(html, vel, date):
         if "着" in cols and "車番" in cols:
             race += 1
             cur = {k: "" for k in FIELDS}
-            cur.update({"場コード": vel, "日付": date, "レース": race})
+            cur.update({"場コード": vel, "日付": date_s, "レース": race})
             rows.append(cur)
             continue
         if cur is None or not cols:
             continue
         head = cols[0]
-        pairs = {"2枠連": ("2枠複", "2枠単"), "2車連": ("2車複", "2車単"), "3連勝": ("三連複", "三連単")}
+        pairs = {"2枠連": ("枠連複", "枠連単"), "2車連": ("車複", "車単"), "3連勝": ("三連複", "三連単")}
         for key, (kf, kt) in pairs.items():
             if head.startswith(key) and t.shape[1] >= 2:
                 for _, r in t.iterrows():
@@ -67,8 +68,8 @@ def parse_page(html, vel, date):
     return [r for r in rows if r["三連単"] or r["三連複"]]
 
 
-def venues_of(date):
-    p = f"docs/data/{date}.json"
+def venues_of(date_s):
+    p = f"docs/data/{date_s}.json"
     if os.path.exists(p):
         with open(p, encoding="utf-8") as fp:
             places = sorted({r["place"] for r in json.load(fp)["races"]})
@@ -77,24 +78,45 @@ def venues_of(date):
     return VENUES
 
 
-def main(date):
+def old_rows(path):
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as fp:
+            return sum(1 for _ in csv.DictReader(fp))
+    except Exception:
+        return 0
+
+
+def main(date_s):
     os.makedirs("payouts", exist_ok=True)
     saved = 0
-    for v in venues_of(date):
-        html = get(f"{ROOT}/keirin/results/{v}/{date}")
+    for v in venues_of(date_s):
+        html = get(f"{ROOT}/keirin/results/{v}/{date_s}")
         time.sleep(SLEEP)
         if not html:
             continue
-        rows = parse_page(html, v, date)
+        rows = parse_page(html, v, date_s)
         if not rows:
             continue
-        with open(f"payouts/payouts_{v}_{date}.csv", "w", encoding="utf-8-sig", newline="") as fp:
+        path = f"payouts/payouts_{v}_{date_s}.csv"
+        if os.path.exists(path) and len(rows) < old_rows(path):
+            continue
+        with open(path, "w", encoding="utf-8-sig", newline="") as fp:
             w = csv.DictWriter(fp, fieldnames=FIELDS)
             w.writeheader()
             w.writerows(rows)
         saved += 1
-        print("saved payouts", v, date, len(rows), "races", flush=True)
+        print("saved payouts", v, date_s, len(rows), "races", flush=True)
     print("done. files saved:", saved)
 
 
-main(sys.argv[1])
+if __name__ == "__main__":
+    jst = timezone(timedelta(hours=9))
+    yesterday = (datetime.now(jst) - timedelta(days=1)).date()
+    a = sys.argv[1] if len(sys.argv) > 1 else ""
+    b = sys.argv[2] if len(sys.argv) > 2 else ""
+    start = date.fromisoformat(a) if a else yesterday
+    end = date.fromisoformat(b) if b else start
+    d = start
+    while d <= end:
+        main(d.isoformat())
+        d += timedelta(days=1)
