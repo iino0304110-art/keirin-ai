@@ -19,10 +19,12 @@ select{background:#111;color:#fff;border:1px solid #555;border-radius:6px;paddin
 .box.o{border:2px solid #e08a3a}
 .box.b{border:2px solid #2aa6c9}
 .box.g{border:2px solid #5ccf7a}
+.box.p{border:2px solid #b78cf0}
 table{border-collapse:collapse;width:100%;margin:6px 0}
 th,td{border-bottom:1px solid #333;padding:5px;text-align:left;font-size:13px}
 th{color:#99a;font-weight:normal}
 tr.ok td{background:#1f3a24}
+td.okc{background:#1f3a24}
 tr.pick,tr.pickh{cursor:pointer}
 .cm{color:#9a9fb0;font-size:12px;line-height:1.6}
 .bar{display:flex;align-items:center;gap:6px;margin:3px 0;font-size:12px}
@@ -44,8 +46,24 @@ tr.pick,tr.pickh{cursor:pointer}
   </div>
 </div>
 
+<div class="box p">
+  <h2>点数別の的中・回収(1〜10点)</h2>
+  <div class="cm">確率の高い順に、上位の点数だけを、各100円で買った場合です。全レースが対象で、各セルは「的中率 / 回収率」です。緑のセルは、回収率80%以上です。</div>
+  <div id="kall" class="cm">読み込み中…</div>
+</div>
+
+<div class="box p">
+  <h2>券種と点数を選んで検証</h2>
+  <div class="ctl">
+    券種 <select id="kkind"><option value="t">3連単</option><option value="f">3連複</option><option value="e">2連単</option></select>
+    点数 <select id="kn"></select>
+  </div>
+  <div class="cm">選んだ券種・点数で、カバー率(買い目の確率の合計)の下限ごとに、的中率と回収率を出します。各点100円の均等買いです。緑の行は、回収80%以上で、10R以上です。</div>
+  <div id="kdet" class="cm">読み込み中…</div>
+</div>
+
 <div class="box g">
-  <h2>2連単のおすすめ(的中・回収の検証)</h2>
+  <h2>2連単のおすすめ(配分の検証)</h2>
   <div class="ctl">
     点数 <select id="exn"><option value="3">3点</option><option value="4">4点</option><option value="5">5点</option></select>
     配分 <select id="exmode"><option value="eq">均等</option><option value="list">上から指定</option></select>
@@ -53,10 +71,8 @@ tr.pick,tr.pickh{cursor:pointer}
     <input id="exlist" type="text" style="width:190px">
   </div>
   <div class="cm" id="exinfo"></div>
-  <div class="cm">2連単は、1着→2着の順に当てます。確率の高い順に、上位の点数だけを買います。ここで選んだ点数が、トップ画面の2連単の買い目にも使われます。「均等」は、総額を点数で割ります。「上から指定」は、上から順に金額を入れます(例: 200,100,100)。この場合、入れた金額の合計が、1レースの賭け金です。点数を変えると、金額も、その点数の標準に入れ直されます。カバー率は、買う点の確率の合計です。緑の行は、回収80%以上で、10R以上です。</div>
+  <div class="cm">ここで選んだ点数が、トップ画面の2連単の買い目にも使われます(3〜5点)。「均等」は、総額を点数で割ります。「上から指定」は、上から順に金額を入れます(例: 200,100,100)。この場合、入れた金額の合計が、1レースの賭け金です。点数を変えると、金額も、その点数の標準に入れ直されます。緑の行は、回収80%以上で、10R以上です。</div>
   <div id="extable" class="cm">読み込み中…</div>
-  <div class="cm" style="margin-top:8px">点数ごとの比較(全レース・各点100円)</div>
-  <div id="excmp" class="cm"></div>
 </div>
 
 <div class="box b">
@@ -69,7 +85,7 @@ tr.pick,tr.pickh{cursor:pointer}
     <input id="vlist" type="text" style="width:190px">
   </div>
   <div class="cm" id="vinfo"></div>
-  <div class="cm">3連単10点は、確率の高い順に並べます。上位=確率が高い買い目、下位=確率が低い買い目です。「均等」は、総額を残った買い目に均等に分けます。「上から指定」は、右の欄に、上から順に金額を入れます(例: 400,300,300,200,200,100)。この場合、入れた金額の合計が、1レースの賭け金です。右の「10点均等」は、同じレースで、10点を100円ずつ買った場合です。カバー率は、3連単10点の確率の合計で、条件の下限です。緑の行は、中間の回収80%以上で、10R以上です。</div>
+  <div class="cm">3連単10点は、確率の高い順に並べます。上位=確率が高い買い目、下位=確率が低い買い目です。「均等」は、総額を残った買い目に均等に分けます。「上から指定」は、右の欄に、上から順に金額を入れます(例: 400,300,300,200,200,100)。この場合、入れた金額の合計が、1レースの賭け金です。右の「10点均等」は、同じレースで、10点を100円ずつ買った場合です。緑の行は、中間の回収80%以上で、10R以上です。</div>
   <div id="vtable" class="cm">読み込み中…</div>
 </div>
 
@@ -106,6 +122,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const PTS = {f: 5, t: 10, e3: 3, e4: 4, e5: 5};
 const TNAME = {f: "3連複5点", t: "3連単10点", e3: "2連単3点", e4: "2連単4点", e5: "2連単5点"};
+const KN = {t: "3連単", f: "3連複", e: "2連単"};
 const EXLIST = {3: "200,100,100", 4: "200,100,100,100", 5: "200,100,100,100,100"};
 let INDEX = [], HIST = null;
 const saved = JSON.parse(localStorage.getItem("cfg") || "null") || {};
@@ -114,10 +131,45 @@ if (!TNAME[CFG.type]) CFG.type = "f";
 CFG.vk = Object.assign({top: 2, bot: 2, total: 1500, days: 30, mode: "list", list: "400,300,300,200,200,100"}, saved.vk || {});
 CFG.ex = Object.assign({n: 3, total: 300, mode: "eq", list: EXLIST[3]}, saved.ex || {});
 if (![3, 4, 5].includes(CFG.ex.n)) { CFG.ex.n = 3; CFG.ex.total = 300; CFG.ex.list = EXLIST[3]; }
+CFG.kv = Object.assign({kind: "t", n: 3}, saved.kv || {});
+if (!KN[CFG.kv.kind]) CFG.kv.kind = "t";
+if (!(CFG.kv.n >= 1 && CFG.kv.n <= 10)) CFG.kv.n = 3;
 
 const isE = t => String(t).charAt(0) === "e";
 const covEx = (r, n) => (r.exa || []).slice(0, n).reduce((a, z) => a + z.p, 0);
 const exHitN = (r, n) => !!(r.result && r.exa && r.exa.slice(0, n).some(z => z.c.join("-") === r.result.order.slice(0, 2).join("-")));
+
+function listK(r, k) {
+  if (k === "t") return r.tan;
+  if (k === "f") return r.fuku10 || r.fuku;
+  return r.exa;
+}
+function hitK(r, k, list) {
+  const o = r.result.order;
+  let key;
+  if (k === "t") key = o.join("-");
+  else if (k === "f") key = o.slice().sort((a, b) => a - b).join("-");
+  else key = o.slice(0, 2).join("-");
+  return list.some(z => z.c.join("-") === key);
+}
+function yenK(r, k) {
+  return k === "t" ? r.result.tan_yen : k === "f" ? r.result.fuku_yen : r.result.exa_yen;
+}
+function aggK(rs, k, n) {
+  let a = 0, h = 0, stake = 0, pay = 0;
+  rs.forEach(r => {
+    if (!r.result) return;
+    const L = listK(r, k);
+    if (!L || L.length < n) return;
+    const hit = hitK(r, k, L.slice(0, n));
+    const y = yenK(r, k);
+    if (hit && y == null) return;
+    a++; stake += n * 100;
+    if (hit) { h++; pay += y; }
+  });
+  return {n: a, h, stake, pay};
+}
+const covK = (r, k, n) => (listK(r, k) || []).slice(0, n).reduce((a, z) => a + z.p, 0);
 
 async function jget(u) {
   const r = await fetch(u + "?t=" + Date.now());
@@ -223,6 +275,39 @@ function saveCfg() {
   $("#extotal").value = CFG.ex.total;
   $("#exmode").value = CFG.ex.mode;
   $("#exlist").value = CFG.ex.list;
+  $("#kkind").value = CFG.kv.kind;
+  $("#kn").value = String(CFG.kv.n);
+}
+
+function renderK() {
+  if (!HIST) return;
+  const rs = HIST.filter(r => r.result);
+  const cell = (k, n) => {
+    const a = aggK(rs, k, n);
+    if (!a.n) return `<td>-</td>`;
+    const roi = a.pay / a.stake;
+    return `<td class="${roi >= 0.8 ? "okc" : ""}">${pc(a.h / a.n)} / ${pc(roi)}</td>`;
+  };
+  let h = `<div class="cm">対象 ${rs.length}R ／ 各セル: 的中率 / 回収率</div><table><tr><th>点数</th><th>3連単</th><th>3連複</th><th>2連単</th></tr>`;
+  for (let n = 1; n <= 10; n++) h += `<tr><td>${n}点</td>${cell("t", n)}${cell("f", n)}${cell("e", n)}</tr>`;
+  $("#kall").innerHTML = h + "</table>";
+
+  const k = CFG.kv.kind, n = CFG.kv.n;
+  const need = rs.filter(r => { const L = listK(r, k); return L && L.length >= n; });
+  if (!need.length) {
+    $("#kdet").textContent = `${KN[k]}${n}点のデータがありません(make-site-data を実行し直すと表示されます)`;
+    return;
+  }
+  let d = `<div>${KN[k]} 上位${n}点(各100円・1レース${n * 100}円) ／ 対象 ${need.length}R</div><table><tr><th>カバー率</th><th>R</th><th>的中率</th><th>回収率</th><th>平均配当</th></tr>`;
+  for (let th = 0; th <= 0.951; th += 0.05) {
+    const sel = need.filter(r => covK(r, k, n) >= th - 1e-9);
+    const a = aggK(sel, k, n);
+    if (!a.n) continue;
+    const roi = a.pay / a.stake;
+    const ok = roi >= 0.8 && a.n >= 10;
+    d += `<tr class="${ok ? "ok" : ""}"><td>${th === 0 ? "全レース" : Math.round(th * 100) + "%以上"}</td><td>${a.n}</td><td>${pc(a.h / a.n)}</td><td>${pc(roi)}</td><td>${a.h ? Math.round(a.pay / a.h) + "円" : "-"}</td></tr>`;
+  }
+  $("#kdet").innerHTML = d + "</table>";
 }
 
 function renderEx() {
@@ -234,7 +319,6 @@ function renderEx() {
   const rs = HIST.filter(r => r.result && r.exa);
   if (!rs.length) {
     $("#extable").textContent = "2連単のデータがまだありません(make-site-data を実行し直すと表示されます)";
-    $("#excmp").textContent = "";
     return;
   }
   let h = `<table><tr><th>カバー率</th><th>R</th><th>的中率</th><th>回収率</th><th>平均配当</th></tr>`;
@@ -247,14 +331,6 @@ function renderEx() {
     h += `<tr class="${ok ? "ok" : ""}"><td>${th === 0 ? "全レース" : Math.round(th * 100) + "%以上"}</td><td>${a.n}</td><td>${pc(a.h / a.n)}</td><td>${pc(roi)}</td><td>${a.h ? Math.round(a.pay / a.h) + "円" : "-"}</td></tr>`;
   }
   $("#extable").innerHTML = h + "</table>";
-
-  let c = `<table><tr><th>点数</th><th>R</th><th>的中率</th><th>回収率</th></tr>`;
-  [3, 4, 5].forEach(n => {
-    const a = aggEx(rs, {n, mode: "eq", total: n * 100});
-    if (!a.n) return;
-    c += `<tr><td>${n}点</td><td>${a.n}</td><td>${pc(a.h / a.n)}</td><td>${pc(a.pay / a.stake)}</td></tr>`;
-  });
-  $("#excmp").innerHTML = c + "</table>";
 }
 
 function renderMid() {
@@ -282,6 +358,7 @@ function renderMid() {
 
 function renderBT() {
   if (!HIST) return;
+  renderK();
   renderEx();
   renderMid();
   const t = CFG.type;
@@ -338,6 +415,9 @@ document.addEventListener("click", e => {
   const ph = e.target.closest("tr.pickh");
   if (ph) { CFG.hth2 = parseFloat(ph.dataset.th); saveCfg(); renderBT(); }
 });
+$("#kn").innerHTML = Array.from({length: 10}, (_, i) => `<option value="${i + 1}">${i + 1}点</option>`).join("");
+$("#kkind").onchange = e => { CFG.kv.kind = e.target.value; saveCfg(); renderK(); };
+$("#kn").onchange = e => { CFG.kv.n = parseInt(e.target.value) || 3; saveCfg(); renderK(); };
 $("#ctype").onchange = e => { CFG.type = e.target.value; saveCfg(); renderBT(); };
 $("#cth").onchange = e => { CFG.th = parseFloat(e.target.value) || 0; saveCfg(); renderBT(); };
 $("#hth2").onchange = e => { CFG.hth2 = parseFloat(e.target.value) || 0; saveCfg(); renderBT(); };
