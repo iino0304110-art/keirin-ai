@@ -51,7 +51,6 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 .cm{color:#9a9fb0;font-size:12px}
 .note{font-size:12px;color:#99a;margin-top:10px}
 .lnbox{border:1px solid #d8e03a55;border-radius:10px;padding:6px;margin:6px 0}
-.hhbox{border:1px solid #e08a3a88;border-radius:10px;padding:6px;margin:8px 0}
 .exbox{border:1px solid #5ccf7a88;border-radius:10px;padding:6px;margin:8px 0}
 </style>
 </head>
@@ -282,15 +281,6 @@ function lineBlock(r) {
   return `<div class="lnbox"><b>ライン分析</b><table><tr><th>並び</th><th>平均の強さ</th><th>先頭の強さ</th><th>先頭B率</th><th>他ラインとの差</th><th>順位</th></tr>${rows}</table></div>`;
 }
 
-function hhBlock(r) {
-  if (!r.hh) return "";
-  const h = r.hh;
-  return `<div class="hhbox"><b>先頭同士</b> 先頭: ${h.heads.join("・")} ／ 本線ペア <b>${h.pair.join("-")}</b> の1・2着、3着は番手 <b>${h.seconds.join("・")}</b> ${pct(h.p)}
-${buy(r, "h", h.t, "先頭ペア1・2着+3着は番手 3連単 " + h.t.length + "点")}
-${buy(r, "k", h.f, "先頭ペア+番手 3連複 " + h.f.length + "点")}
-${buy(r, "a", h.ta, "参考: 先頭ペア1・2着+3着流し 3連単 " + h.ta.length + "点(合計確率 " + pct(h.pa) + ")")}</div>`;
-}
-
 function exBlock(r) {
   if (!r.exa || !r.exa.length) return "";
   const n = EXN();
@@ -334,7 +324,6 @@ ${lineBlock(r)}
 <div class="cm">強さ=Elo(順位はレース内)、直近5走=平均着順、B=先行率、ライン=ライン番号-順番</div>
 ${res}
 ${exBlock(r)}
-${hhBlock(r)}
 ${buy(r, "f", r.fuku, "3連複 5点")}
 ${buy(r, "t", r.tan, "3連単 10点")}
 </div>`;
