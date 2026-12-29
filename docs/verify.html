@@ -18,6 +18,7 @@ select{background:#111;color:#fff;border:1px solid #555;border-radius:6px;paddin
 .box.y{border:2px solid #d8e03a}
 .box.o{border:2px solid #e08a3a}
 .box.b{border:2px solid #2aa6c9}
+.box.g{border:2px solid #5ccf7a}
 table{border-collapse:collapse;width:100%;margin:6px 0}
 th,td{border-bottom:1px solid #333;padding:5px;text-align:left;font-size:13px}
 th{color:#99a;font-weight:normal}
@@ -41,6 +42,21 @@ tr.pick,tr.pickh{cursor:pointer}
   <div class="ctl">集計する期間
     <select id="vdays"><option value="14">直近14日</option><option value="30">直近30日</option><option value="60">直近60日</option></select>
   </div>
+</div>
+
+<div class="box g">
+  <h2>2連単のおすすめ(的中・回収の検証)</h2>
+  <div class="ctl">
+    点数 <select id="exn"><option value="3">3点</option><option value="4">4点</option><option value="5">5点</option></select>
+    配分 <select id="exmode"><option value="eq">均等</option><option value="list">上から指定</option></select>
+    総額 <input id="extotal" type="number" min="100" step="100">円
+    <input id="exlist" type="text" style="width:190px">
+  </div>
+  <div class="cm" id="exinfo"></div>
+  <div class="cm">2連単は、1着→2着の順に当てます。確率の高い順に、上位の点数だけを買います。「均等」は、総額を点数で割ります。「上から指定」は、上から順に金額を入れます(例: 200,100,100)。この場合、入れた金額の合計が、1レースの賭け金です。点数を変えると、金額も、その点数の標準に入れ直されます。カバー率は、買う点の確率の合計です。緑の行は、回収80%以上で、10R以上です。</div>
+  <div id="extable" class="cm">読み込み中…</div>
+  <div class="cm" style="margin-top:8px">点数ごとの比較(全レース・各点100円)</div>
+  <div id="excmp" class="cm"></div>
 </div>
 
 <div class="box b">
@@ -84,10 +100,13 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const PTS = {f: 5, t: 10};
 const TNAME = {f: "3連複5点", t: "3連単10点"};
+const EXLIST = {3: "200,100,100", 4: "200,100,100,100", 5: "200,100,100,100,100"};
 let INDEX = [], HIST = null;
 const saved = JSON.parse(localStorage.getItem("cfg") || "null") || {};
 let CFG = Object.assign({type: "f", th: 0.5, hth2: 0.1}, saved);
 CFG.vk = Object.assign({top: 2, bot: 2, total: 1500, days: 30, mode: "list", list: "400,300,300,200,200,100"}, saved.vk || {});
+CFG.ex = Object.assign({n: 3, total: 300, mode: "eq", list: EXLIST[3]}, saved.ex || {});
+if (![3, 4, 5].includes(CFG.ex.n)) { CFG.ex.n = 3; CFG.ex.total = 300; CFG.ex.list = EXLIST[3]; }
 
 async function jget(u) {
   const r = await fetch(u + "?t=" + Date.now());
@@ -123,8 +142,7 @@ function aggFlow(rs) {
   });
   return {n, h, stake, pay};
 }
-function stakesOf(n) {
-  const v = CFG.vk;
+function stakesOf(n, v) {
   if (v.mode === "list") {
     const a = String(v.list).split(/[,、\s]+/).map(Number).filter(x => x > 0);
     return Array.from({length: n}, (_, i) => a[i] || 0);
@@ -138,7 +156,7 @@ function aggMid(rs) {
     if (!r.result || !r.tan) return;
     const list = r.tan.slice(v.top, r.tan.length - v.bot);
     if (!list.length) return;
-    const st = stakesOf(list.length);
+    const st = stakesOf(list.length, v);
     const tot = st.reduce((a, b) => a + b, 0);
     if (tot <= 0) return;
     const o = r.result.order.join("-"), y = r.result.tan_yen;
@@ -150,6 +168,25 @@ function aggMid(rs) {
   });
   return {n, h, stake, pay};
 }
+function aggEx(rs, v) {
+  let n = 0, h = 0, stake = 0, pay = 0;
+  rs.forEach(r => {
+    if (!r.result || !r.exa) return;
+    const list = r.exa.slice(0, v.n);
+    if (!list.length) return;
+    const st = stakesOf(list.length, v);
+    const tot = st.reduce((a, b) => a + b, 0);
+    if (tot <= 0) return;
+    const o = r.result.order.slice(0, 2).join("-"), y = r.result.exa_yen;
+    const i = list.findIndex(z => z.c.join("-") === o);
+    const hit = i >= 0 && st[i] > 0;
+    if (hit && y == null) return;
+    n++; stake += tot;
+    if (hit) { h++; pay += y * st[i] / 100; }
+  });
+  return {n, h, stake, pay};
+}
+const covEx = (r, n) => (r.exa || []).slice(0, n).reduce((a, z) => a + z.p, 0);
 const pc = x => (x * 100).toFixed(0) + "%";
 
 function saveCfg() {
@@ -163,6 +200,42 @@ function saveCfg() {
   $("#vmode").value = CFG.vk.mode;
   $("#vlist").value = CFG.vk.list;
   $("#vdays").value = String(CFG.vk.days);
+  $("#exn").value = String(CFG.ex.n);
+  $("#extotal").value = CFG.ex.total;
+  $("#exmode").value = CFG.ex.mode;
+  $("#exlist").value = CFG.ex.list;
+}
+
+function renderEx() {
+  if (!HIST) return;
+  const v = CFG.ex;
+  $("#exinfo").textContent = v.mode === "list"
+    ? `2連単 上位${v.n}点に、上から ${v.list} 円で配分`
+    : `2連単 上位${v.n}点に、${v.total}円を均等に分配(1点${(v.total / v.n).toFixed(0)}円)`;
+  const rs = HIST.filter(r => r.result && r.exa);
+  if (!rs.length) {
+    $("#extable").textContent = "2連単のデータがまだありません(make-site-data を実行し直すと表示されます)";
+    $("#excmp").textContent = "";
+    return;
+  }
+  let h = `<table><tr><th>カバー率</th><th>R</th><th>的中率</th><th>回収率</th><th>平均配当</th></tr>`;
+  for (let th = 0; th <= 0.701; th += 0.05) {
+    const sel = rs.filter(r => covEx(r, v.n) >= th - 1e-9);
+    const a = aggEx(sel, v);
+    if (!a.n) continue;
+    const roi = a.pay / a.stake;
+    const ok = roi >= 0.8 && a.n >= 10;
+    h += `<tr class="${ok ? "ok" : ""}"><td>${th === 0 ? "全レース" : Math.round(th * 100) + "%以上"}</td><td>${a.n}</td><td>${pc(a.h / a.n)}</td><td>${pc(roi)}</td><td>${a.h ? Math.round(a.pay / a.h) + "円" : "-"}</td></tr>`;
+  }
+  $("#extable").innerHTML = h + "</table>";
+
+  let c = `<table><tr><th>点数</th><th>R</th><th>的中率</th><th>回収率</th></tr>`;
+  [3, 4, 5].forEach(n => {
+    const a = aggEx(rs, {n, mode: "eq", total: n * 100});
+    if (!a.n) return;
+    c += `<tr><td>${n}点</td><td>${a.n}</td><td>${pc(a.h / a.n)}</td><td>${pc(a.pay / a.stake)}</td></tr>`;
+  });
+  $("#excmp").innerHTML = c + "</table>";
 }
 
 function renderMid() {
@@ -190,6 +263,7 @@ function renderMid() {
 
 function renderBT() {
   if (!HIST) return;
+  renderEx();
   renderMid();
   const t = CFG.type;
   const days = new Set(HIST.map(r => r.id.slice(0, 10))).size;
@@ -252,6 +326,14 @@ $("#vbot").onchange = e => { CFG.vk.bot = Math.max(0, parseInt(e.target.value) |
 $("#vtotal").onchange = e => { CFG.vk.total = Math.max(100, parseInt(e.target.value) || 1500); saveCfg(); renderMid(); };
 $("#vmode").onchange = e => { CFG.vk.mode = e.target.value; saveCfg(); renderMid(); };
 $("#vlist").onchange = e => { CFG.vk.list = e.target.value; saveCfg(); renderMid(); };
+$("#exn").onchange = e => {
+  const n = parseInt(e.target.value) || 3;
+  CFG.ex.n = n; CFG.ex.total = n * 100; CFG.ex.list = EXLIST[n];
+  saveCfg(); renderEx();
+};
+$("#extotal").onchange = e => { CFG.ex.total = Math.max(100, parseInt(e.target.value) || 300); saveCfg(); renderEx(); };
+$("#exmode").onchange = e => { CFG.ex.mode = e.target.value; saveCfg(); renderEx(); };
+$("#exlist").onchange = e => { CFG.ex.list = e.target.value; saveCfg(); renderEx(); };
 $("#vdays").onchange = async e => { CFG.vk.days = parseInt(e.target.value) || 30; saveCfg(); HIST = null; await loadHist(); };
 
 async function init() {
