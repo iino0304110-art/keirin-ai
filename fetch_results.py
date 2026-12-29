@@ -49,9 +49,17 @@ def daterange(start, end):
         d += timedelta(days=1)
 
 
+def old_rows(path):
+    try:
+        return len(pd.read_csv(path))
+    except Exception:
+        return 0
+
+
 if __name__ == "__main__":
     jst = timezone(timedelta(hours=9))
-    yesterday = (datetime.now(jst) - timedelta(days=1)).date()
+    today = datetime.now(jst).date()
+    yesterday = today - timedelta(days=1)
     start_s = sys.argv[1] if len(sys.argv) > 1 else ""
     end_s = sys.argv[2] if len(sys.argv) > 2 else ""
     start = date.fromisoformat(start_s) if start_s else yesterday
@@ -61,9 +69,11 @@ if __name__ == "__main__":
     saved = 0
     for d in daterange(start, end):
         ds = d.isoformat()
+        recent = d >= yesterday
         for v in VENUES:
             path = f"data/results_{v}_{ds}.csv"
-            if os.path.exists(path):
+            exists = os.path.exists(path)
+            if exists and not recent:
                 continue
             try:
                 df = fetch(v, ds)
@@ -72,6 +82,9 @@ if __name__ == "__main__":
                 time.sleep(2)
                 continue
             if not df.empty:
+                if exists and len(df) <= old_rows(path):
+                    time.sleep(1.0)
+                    continue
                 df.to_csv(path, index=False, encoding="utf-8-sig")
                 saved += 1
                 print("saved", path, len(df))
