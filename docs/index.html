@@ -52,6 +52,7 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 .note{font-size:12px;color:#99a;margin-top:10px}
 .lnbox{border:1px solid #d8e03a55;border-radius:10px;padding:6px;margin:6px 0}
 .hhbox{border:1px solid #e08a3a88;border-radius:10px;padding:6px;margin:8px 0}
+.exbox{border:1px solid #5ccf7a88;border-radius:10px;padding:6px;margin:8px 0}
 </style>
 </head>
 <body>
@@ -75,7 +76,7 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 <div class="row" id="venues"></div>
 <div class="row" id="tiles"></div>
 <div id="detail"></div>
-<div class="note">分析・シミュレーション用です。締切は発走の5分前で表示しています。的中率・回収率は、過去の結果での集計で、今後を保証しません。自信レースと先頭同士レースの条件は、検証・設定ページで変えられます。</div>
+<div class="note">分析・シミュレーション用です。締切は発走の5分前で表示しています。的中率・回収率は、過去の結果での集計で、今後を保証しません。自信レースと先頭同士レースの条件、2連単の点数は、検証・設定ページで変えられます。</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -83,20 +84,29 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp
 const pct = x => (x * 100).toFixed(1) + "%";
 const yen = x => x == null ? "" : Number(x).toLocaleString() + "円";
 const nf = (x, d) => x == null ? "-" : Number(x).toFixed(d == null ? 0 : d);
-const PTS = {f: 5, t: 10};
-const TNAME = {f: "3連複5点", t: "3連単10点"};
+const PTS = {f: 5, t: 10, e3: 3, e4: 4, e5: 5};
+const TNAME = {f: "3連複5点", t: "3連単10点", e3: "2連単3点", e4: "2連単4点", e5: "2連単5点"};
 let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "";
 const CFG = Object.assign({type: "f", th: 0.5, hth2: 0.1}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
+if (!TNAME[CFG.type]) CFG.type = "f";
+const EXN = () => (CFG.ex && [3, 4, 5].includes(CFG.ex.n)) ? CFG.ex.n : 3;
+const isE = t => String(t).charAt(0) === "e";
+const exTop = (r, n) => (r.exa || []).slice(0, n);
+const exCov = (r, n) => exTop(r, n).reduce((a, z) => a + z.p, 0);
+const exHit = (r, n) => !!(r.result && r.exa && exTop(r, n).some(z => z.c.join("-") === r.result.order.slice(0, 2).join("-")));
 
 const jst = () => new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Tokyo"}));
 const todayStr = () => { const d = jst(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const nowMin = () => { const d = jst(); return d.getHours() * 60 + d.getMinutes(); };
 const hm = t => { const m = String(t || "").match(/(\d+):(\d+)/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
-const covOf = (r, t) => (t || CFG.type) === "f" ? r.cov_fuku : r.cov_tan;
+const covOf = (r, t) => {
+  const k = t || CFG.type;
+  if (k === "f") return r.cov_fuku;
+  if (k === "t") return r.cov_tan;
+  return exCov(r, +k.slice(1));
+};
 const isStar = r => covOf(r) >= CFG.th;
 const isHH = r => !!r.hh && r.hh.p >= CFG.hth2;
-const hitOf = (r, t) => t === "f" ? r.result.hit_fuku : r.result.hit_tan;
-const yenOf = (r, t) => t === "f" ? r.result.fuku_yen : r.result.tan_yen;
 
 async function jget(u) {
   const r = await fetch(u + "?t=" + Date.now());
@@ -106,13 +116,18 @@ async function jget(u) {
 
 function spec(r, t) {
   if (t === "h") return {pts: r.hh ? r.hh.t.length : 0, hit: !!r.result.hit_hh, yen: r.result.tan_yen};
-  return {pts: PTS[t], hit: hitOf(r, t), yen: yenOf(r, t)};
+  if (isE(t)) {
+    const n = +t.slice(1);
+    return {pts: exTop(r, n).length, hit: exHit(r, n), yen: r.result.exa_yen};
+  }
+  return {pts: PTS[t], hit: t === "f" ? r.result.hit_fuku : r.result.hit_tan, yen: t === "f" ? r.result.fuku_yen : r.result.tan_yen};
 }
 function agg(rs, type) {
   let n = 0, h = 0, stake = 0, pay = 0;
   rs.forEach(r => {
     if (!r.result) return;
     if (type === "h" && !r.hh) return;
+    if (isE(type) && !r.exa) return;
     const s = spec(r, type);
     if (s.hit && s.yen == null) return;
     n++; stake += s.pts * 100;
@@ -127,7 +142,7 @@ function waiting(r) {
   return DAY.date === todayStr() && s != null && nowMin() >= s;
 }
 function status(r) {
-  if (r.result) return (r.result.hit_tan || r.result.hit_fuku) ? "hit" : "miss";
+  if (r.result) return (r.result.hit_tan || r.result.hit_fuku || exHit(r, EXN())) ? "hit" : "miss";
   return waiting(r) ? "wait" : "pre";
 }
 function statusH(r) {
@@ -140,6 +155,7 @@ function stText(r, s) {
     const a = [];
     if (r.result.hit_fuku) a.push("3連複 " + yen(r.result.fuku_yen));
     if (r.result.hit_tan) a.push("3連単 " + yen(r.result.tan_yen));
+    if (exHit(r, EXN())) a.push("2連単 " + yen(r.result.exa_yen));
     return "的中<br>" + a.join("<br>");
   }
   if (s === "miss") return "ハズレ<br>" + r.result.order.join("-");
@@ -203,8 +219,8 @@ function byStart(a, b) {
 }
 
 function renderSummary() {
-  const a = agg(DAY.races, "f"), b = agg(DAY.races, "t");
-  $("#sum").innerHTML = `全${DAY.races.length}R ／ 全レース 100円均等買い<br>3連複5点: ${aggText(a)}<br>3連単10点: ${aggText(b)}`;
+  const a = agg(DAY.races, "f"), b = agg(DAY.races, "t"), c = agg(DAY.races, "e" + EXN());
+  $("#sum").innerHTML = `全${DAY.races.length}R ／ 全レース 100円均等買い<br>3連複5点: ${aggText(a)}<br>3連単10点: ${aggText(b)}<br>2連単${EXN()}点: ${aggText(c)}`;
 }
 
 function renderConf() {
@@ -232,7 +248,11 @@ function renderTiles() {
 
 function buy(r, type, list, label) {
   const sorted = type === "f" || type === "k";
-  const act = r.result ? (sorted ? r.result.order.slice().sort((a, b) => a - b).join("-") : r.result.order.join("-")) : null;
+  let act = null;
+  if (r.result) {
+    if (type === "e") act = r.result.order.slice(0, 2).join("-");
+    else act = sorted ? r.result.order.slice().sort((a, b) => a - b).join("-") : r.result.order.join("-");
+  }
   const cov = list.reduce((s, b) => s + b.p, 0);
   const rows = list.map(b => {
     const c = b.c.join("-");
@@ -271,6 +291,12 @@ ${buy(r, "k", h.f, "先頭ペア+番手 3連複 " + h.f.length + "点")}
 ${buy(r, "a", h.ta, "参考: 先頭ペア1・2着+3着流し 3連単 " + h.ta.length + "点(合計確率 " + pct(h.pa) + ")")}</div>`;
 }
 
+function exBlock(r) {
+  if (!r.exa || !r.exa.length) return "";
+  const n = EXN();
+  return `<div class="exbox">${buy(r, "e", exTop(r, n), "2連単 " + n + "点(確率の高い順)")}</div>`;
+}
+
 function renderDetail() {
   const r = raceList().find(x => x.rno === SR);
   if (!r) { $("#detail").innerHTML = ""; return; }
@@ -296,7 +322,8 @@ function renderDetail() {
       hl = `<br>先頭同士(3着は番手) 3連単${s.pts}点: ${s.hit ? '<span class="hit">的中 ' + yen(s.yen) + "</span>" : "ハズレ"} ／ 投資${(s.pts * 100).toLocaleString()}円 → ${s.hit ? (s.yen == null ? "払戻不明" : yen(s.yen)) : "0円"}`
         + `<br>参考 先頭同士(3着流し) 3連単${r.hh.ta.length}点: ${hitA ? '<span class="hit">的中</span>' : "ハズレ"} ／ 投資${(r.hh.ta.length * 100).toLocaleString()}円`;
     }
-    res = `<div>結果 <b>${r.result.order.join("-")}</b><br>${line("f")}<br>${line("t")}${hl}</div>`;
+    const el = r.exa ? "<br>" + line("e" + EXN()) : "";
+    res = `<div>結果 <b>${r.result.order.join("-")}</b><br>${line("f")}<br>${line("t")}${el}${hl}</div>`;
   }
   $("#detail").innerHTML = `<div class="card">
 <h2>${isStar(r) ? "★" : ""}${esc(r.place_name)} ${r.rno}R <span class="cm">締切 ${esc(r.close || "--:--")}／発走 ${esc(r.start || "--:--")}</span></h2>
@@ -306,6 +333,7 @@ ${lineBlock(r)}
 <table><tr><th>車</th><th>選手</th><th>級班</th><th>脚質</th><th>得点</th><th>1着</th><th>強さ</th><th>直近5走</th><th>3連対率</th><th>ライン</th></tr>${riders}</table>
 <div class="cm">強さ=Elo(順位はレース内)、直近5走=平均着順、B=先行率、ライン=ライン番号-順番</div>
 ${res}
+${exBlock(r)}
 ${hhBlock(r)}
 ${buy(r, "f", r.fuku, "3連複 5点")}
 ${buy(r, "t", r.tan, "3連単 10点")}
