@@ -15,6 +15,7 @@ SITE_START = "2026-10-13"
 ALPHA = 0.7
 CLOSE_MIN = 5
 HEAD_SOLO = True
+EXA_N = 3
 VENUE_NAMES = {
     11: "函館", 12: "青森", 13: "いわき平",
     21: "弥彦", 22: "前橋", 23: "取手", 24: "宇都宮", 25: "大宮",
@@ -96,11 +97,12 @@ if not cdall.empty and "発走" in cdall.columns:
             start_map[k] = f"{int(mt.group(1)):02d}:{mt.group(2)}"
 
 pay = read_dir("payouts/*.csv", "三連単")
-pay_tan, pay_fuku = {}, {}
+pay_tan, pay_fuku, pay_exa = {}, {}, {}
 for rec in pay.to_dict("records"):
     key = (int(float(rec["場コード"])), rec["日付"], int(float(rec["レース"])))
     pay_tan[key] = parse_pay(rec.get("三連単"), True)
     pay_fuku[key] = parse_pay(rec.get("三連複"), False)
+    pay_exa[key] = parse_pay(rec.get("車単"), True)
 
 train = df[df["日付"] < SITE_START]
 ev = df[df["日付"] >= SITE_START].copy()
@@ -131,6 +133,13 @@ if len(base_ev) > 1000 and base_ev["win"].nunique() > 1:
 def adj(pw, a):
     v = pw ** a
     return v / v.sum()
+
+
+def exacta(cars, p, k=10):
+    out = []
+    for i, j in permutations(range(len(cars)), 2):
+        out.append((p[i] * p[j] / max(1e-6, 1 - p[i]), (cars[i], cars[j])))
+    return heapq.nlargest(k, out)
 
 
 def candidates(cars, p, k_tan=10, k_fuku=5):
@@ -219,6 +228,7 @@ for race, gg in ev.groupby("race", sort=False):
     cars = gg["num"].tolist()
     p = adj(np.array(gg["pw"].tolist()) / gg["pw"].sum(), ALPHA)
     tan, fk = candidates(cars, p)
+    exa = exacta(cars, p)
     cov_tan = float(sum(t[0] for t in tan))
     cov_fuku = float(sum(t[0] for t in fk))
     elo_rank = gg["elo"].rank(ascending=False, method="min").tolist()
@@ -286,13 +296,15 @@ for race, gg in ev.groupby("race", sort=False):
     result = None
     top = gg[gg["fin"] <= 3].sort_values("fin")
     pt, pf = pay_tan.get(key) or {}, pay_fuku.get(key) or {}
+    pe = pay_exa.get(key) or {}
     if len(top) == 3 and top["fin"].tolist() == [1, 2, 3]:
         o = tuple(int(x) for x in top["num"].tolist())
         ht = o in {c for _, c in tan}
         hf = tuple(sorted(o)) in {c for _, c in fk}
         hhh = bool(hh and o in {tuple(z["c"]) for z in hh["t"]})
         result = {"order": list(o), "tan_yen": pt.get(o), "fuku_yen": pf.get(tuple(sorted(o))),
-                  "hit_tan": ht, "hit_fuku": hf, "hit_hh": hhh}
+                  "hit_tan": ht, "hit_fuku": hf, "hit_hh": hhh,
+                  "exa_yen": pe.get(o[:2]), "hit_exa": o[:2] in {c for _, c in exa[:EXA_N]}}
 
     start = start_map.get((f0["日付"], int(f0["場"]), int(f0["rno"])))
     by_date.setdefault(f0["日付"], []).append({
@@ -303,6 +315,7 @@ for race, gg in ev.groupby("race", sort=False):
         "riders": riders, "lines": lines_text, "linfo": linfo, "comment": comment,
         "tan": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in tan],
         "fuku": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in fk],
+        "exa": [{"c": list(c), "p": round(float(pr), 4)} for pr, c in exa],
         "hh": hh,
         "result": result,
     })
