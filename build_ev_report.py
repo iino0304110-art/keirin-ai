@@ -11,7 +11,8 @@ THS = [0, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0]
 NS = [1, 2, 3]
 CAPS = [0, 50, 20]
 BANDS = [0, 5, 10, 20, 50, 100, 300]
-FIT_END = "2026-11-30"
+FIT_START = "2026-07-01"
+FIT_END = "2026-09-30"
 OKEY = {"f": "fuku", "t": "tan", "e": "exa"}
 
 
@@ -54,32 +55,42 @@ def logit(p):
     return math.log(p / (1 - p))
 
 
-def calp(p, ab):
-    z = max(-30.0, min(30.0, ab[0] + ab[1] * logit(p)))
+def sig(z):
+    z = max(-30.0, min(30.0, z))
     return 1.0 / (1.0 + math.exp(-z))
 
 
-def fit_platt(xs, ys):
-    xs = np.array(xs, dtype=float)
-    ys = np.array(ys, dtype=float)
-    a, b = 0.0, 1.0
-    for _ in range(50):
-        z = np.clip(a + b * xs, -30, 30)
+def pred_both(p, od, b):
+    return sig(b[0] + b[1] * logit(p) + b[2] * math.log(od))
+
+
+def fit_logit(X, y):
+    X = np.array(X, dtype=float)
+    y = np.array(y, dtype=float)
+    k = X.shape[1]
+    beta = np.zeros(k)
+    for _ in range(60):
+        z = np.clip(X @ beta, -30, 30)
         q = 1.0 / (1.0 + np.exp(-z))
         w = q * (1 - q) + 1e-9
-        g = np.array([np.sum(q - ys), np.sum((q - ys) * xs)])
-        H = np.array([[np.sum(w), np.sum(w * xs)], [np.sum(w * xs), np.sum(w * xs * xs)]]) + np.eye(2) * 1e-6
+        g = X.T @ (q - y)
+        H = (X * w[:, None]).T @ X + np.eye(k) * 1e-6
         try:
             d = np.linalg.solve(H, g)
         except Exception:
             break
-        a -= d[0]
-        b -= d[1]
+        beta -= d
         if np.max(np.abs(d)) < 1e-8:
             break
-    if not (math.isfinite(a) and math.isfinite(b)):
-        return [0.0, 1.0]
-    return [round(float(a), 5), round(float(b), 5)]
+    if not np.all(np.isfinite(beta)):
+        return None
+    return [round(float(v), 5) for v in beta]
+
+
+def mean_ll(q, y):
+    q = np.clip(np.array(q, dtype=float), 1e-9, 1 - 1e-9)
+    y = np.array(y, dtype=float)
+    return float(-np.mean(y * np.log(q) + (1 - y) * np.log(1 - q)))
 
 
 def load_day(date_s):
@@ -110,16 +121,21 @@ def items_of(r, o, t):
         od = m.get(k)
         if od is None:
             continue
-        out.append((b["p"], float(od), k))
+        try:
+            odf = float(od)
+        except Exception:
+            continue
+        if odf <= 0:
+            continue
+        out.append((b["p"], odf, k))
     return out
 
 
-def fit_all(all_dates):
-    xs = {t: [] for t in TYPES}
+def collect_bets(dates):
+    lp = {t: [] for t in TYPES}
+    lo = {t: [] for t in TYPES}
     ys = {t: [] for t in TYPES}
-    for d in all_dates:
-        if d > FIT_END:
-            continue
+    for d in dates:
         rr = load_day(d)
         if not rr:
             continue
@@ -134,14 +150,10 @@ def fit_all(all_dates):
                     hit = (k == act)
                     if hit and y is None:
                         continue
-                    xs[t].append(logit(p))
+                    lp[t].append(logit(p))
+                    lo[t].append(math.log(od))
                     ys[t].append(1.0 if hit else 0.0)
-    params = {}
-    counts = {}
-    for t in TYPES:
-        counts[t] = len(xs[t])
-        params[t] = fit_platt(xs[t], ys[t]) if len(xs[t]) >= 200 else [0.0, 1.0]
-    return params, counts
+    return lp, lo, ys
 
 
 def add_cells(cells_t, items_ev, act, y):
@@ -180,20 +192,21 @@ def build_day(date_s, params):
                 continue
             act = actual(r, t)
             y = yen_of(r, t)
-            ab = params[t]
-            for p, od, k in items:
+            b = params[t]
+            qs = [pred_both(p, od, b) for p, od, k in items]
+            for (p, od, k), q in zip(items, qs):
                 hit = (k == act)
                 if hit and y is None:
                     continue
                 row = bands[t][band_of(od)]
                 row[0] += 1
                 row[3] += p
-                row[4] += calp(p, ab)
+                row[4] += q
                 if hit:
                     row[1] += 1
                     row[2] += y
             add_cells(raw[t], [(p * od, od, k) for p, od, k in items], act, y)
-            add_cells(cal[t], [(calp(p, ab) * od, od, k) for p, od, k in items], act, y)
+            add_cells(cal[t], [(q * od, od, k) for (p, od, k), q in zip(items, qs)], act, y)
     for t in TYPES:
         for row in bands[t]:
             row[3] = round(row[3], 4)
@@ -204,10 +217,49 @@ def build_day(date_s, params):
 def main(dates):
     os.makedirs("docs/data/ev", exist_ok=True)
     all_dates = [os.path.basename(p)[:-5] for p in sorted(glob.glob("docs/data/odds/????-??-??.json"))]
-    params, counts = fit_all(all_dates)
+    fit_days = [d for d in all_dates if FIT_START <= d <= FIT_END]
+    test_days = [d for d in all_dates if d > FIT_END]
+    lp, lo, ys = collect_bets(fit_days)
+    params = {}
+    params_o = {}
+    counts = {}
+    for t in TYPES:
+        n = len(ys[t])
+        counts[t] = n
+        params[t] = [0.0, 1.0, 0.0]
+        params_o[t] = None
+        if n >= 200:
+            pb = fit_logit(np.column_stack([np.ones(n), lp[t], lo[t]]), ys[t])
+            po = fit_logit(np.column_stack([np.ones(n), lo[t]]), ys[t])
+            if pb and po:
+                params[t] = pb
+                params_o[t] = po
+    lpt, lot, yt = collect_bets(test_days)
+    test = {}
+    for t in TYPES:
+        n = len(yt[t])
+        po = params_o[t]
+        if n == 0 or po is None:
+            test[t] = None
+            continue
+        a = np.array(lpt[t])
+        b = np.array(lot[t])
+        y = np.array(yt[t])
+        q_model = 1.0 / (1.0 + np.exp(-np.clip(a, -30, 30)))
+        q_odds = 1.0 / (1.0 + np.exp(-np.clip(po[0] + po[1] * b, -30, 30)))
+        pb = params[t]
+        q_both = 1.0 / (1.0 + np.exp(-np.clip(pb[0] + pb[1] * a + pb[2] * b, -30, 30)))
+        test[t] = {
+            "n": n,
+            "model": round(mean_ll(q_model, y), 5),
+            "odds": round(mean_ll(q_odds, y), 5),
+            "both": round(mean_ll(q_both, y), 5),
+        }
     with open("docs/data/ev_cal.json", "w", encoding="utf-8") as fp:
-        json.dump({"fit_end": FIT_END, "p": params, "n": counts}, fp, ensure_ascii=False, separators=(",", ":"))
+        json.dump({"fit_start": FIT_START, "fit_end": FIT_END, "p": params, "po": params_o, "n": counts, "test": test},
+                  fp, ensure_ascii=False, separators=(",", ":"))
     print("calibration", params, counts)
+    print("test", test)
     if not dates:
         dates = all_dates
     n = 0
