@@ -75,6 +75,7 @@ jobs:
             git push
             d=$(date -d "$e + 1 day" +%F)
           done
+          python build_site_odds.py
 
       - name: Force fetch
         if: github.event.inputs.mode == 'force'
