@@ -78,9 +78,9 @@ def build_rows(date_s, v, rno, recs, now):
             _printed.add(key)
             print("  sample", bt, json.dumps(rec, ensure_ascii=False)[:300], flush=True)
         o, k = odds_of(rec)
-        extra = ""
         if o is None:
-            extra = json.dumps({a: b for a, b in rec.items() if a not in ("bet_type", "deme")}, ensure_ascii=False)
+            continue
+        extra = ""
         rows.append({
             "日付": date_s, "場コード": v, "レース": rno, "式別": BET_LABEL.get(bt, bt),
             "組番": rec.get("deme"), "オッズ": o, "取得時刻": now.strftime("%H:%M"), "その他": extra,
@@ -152,6 +152,9 @@ def run_day(date_s, force, today, deadline):
             print("no odds", date_s, v, rno, (list(data.keys()) if isinstance(data, dict) else type(data)), flush=True)
             continue
         rows = build_rows(date_s, v, rno, recs, datetime.now(JST))
+        if not rows:
+            print("no odds", date_s, v, rno, flush=True)
+            continue
         save(date_s, v, rno, rows)
         saved += 1
         n_ok = sum(1 for x in rows if x["オッズ"] is not None)
