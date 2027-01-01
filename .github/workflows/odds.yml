@@ -7,24 +7,27 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "fetch(通常) / force(締切に関係なく全レース) / explore(表の形) / api(APIの場所) / api2(APIのパラメータ)"
+        description: "fetch(通常) / force(今日の全レース) / backfill(期間をまとめて取得) / explore / api / api2"
         required: false
         default: "fetch"
       date:
-        description: "日付 YYYY-MM-DD(空欄なら今日)"
+        description: "日付 YYYY-MM-DD(空欄なら今日。backfillでは開始日)"
+        required: false
+      end_date:
+        description: "backfillの終了日 YYYY-MM-DD(空欄なら開始日のみ)"
         required: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: daily
+  group: ${{ github.event.inputs.mode == 'backfill' && 'odds-backfill' || 'daily' }}
   cancel-in-progress: false
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -40,6 +43,7 @@ jobs:
           D="${{ github.event.inputs.date }}"
           if [ -z "$D" ]; then D=$(TZ=Asia/Tokyo date +%F); fi
           echo "TODAY=$D" >> $GITHUB_ENV
+          echo "END=${{ github.event.inputs.end_date }}" >> $GITHUB_ENV
 
       - name: Explore
         if: github.event.inputs.mode == 'explore'
@@ -53,12 +57,16 @@ jobs:
         if: github.event.inputs.mode == 'api2'
         run: python explore_api2.py "$TODAY"
 
+      - name: Backfill
+        if: github.event.inputs.mode == 'backfill'
+        run: python fetch_odds.py "$TODAY" "${END:-$TODAY}" force
+
       - name: Force fetch
         if: github.event.inputs.mode == 'force'
         run: python fetch_odds.py "$TODAY" force
 
       - name: Fetch odds
-        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'force' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2'
+        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'force' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2' && github.event.inputs.mode != 'backfill'
         run: python fetch_odds.py "$TODAY"
 
       - name: Commit and push
