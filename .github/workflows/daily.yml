@@ -50,6 +50,10 @@ jobs:
       - name: Make site data
         run: python make_site_data.py
 
+      - name: Rebuild site odds
+        continue-on-error: true
+        run: python build_site_odds.py
+
       - name: Commit and push
         run: |
           git config user.name "github-actions"
