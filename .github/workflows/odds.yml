@@ -38,6 +38,19 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
+          git config pull.rebase false
+
+          push_retry() {
+            for i in 1 2 3 4 5; do
+              if git pull --no-rebase -X ours --no-edit origin main && git push origin HEAD:main; then
+                return 0
+              fi
+              git merge --abort 2>/dev/null || true
+              sleep 5
+            done
+            return 1
+          }
+
           CUR="$S"
           while [[ ! "$CUR" > "$E" ]]; do
             WEND=$(date -d "$CUR +6 day" +%F)
@@ -47,6 +60,6 @@ jobs:
             python build_ev_report.py || true
             git add odds docs
             git diff --cached --quiet || git commit -m "odds backfill $CUR..$WEND"
-            git pull --rebase --autostash && git push || true
+            push_retry || echo "push failed for $CUR..$WEND"
             CUR=$(date -d "$WEND +1 day" +%F)
           done
