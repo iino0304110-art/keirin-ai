@@ -27,7 +27,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
 
@@ -59,7 +59,22 @@ jobs:
 
       - name: Backfill
         if: github.event.inputs.mode == 'backfill'
-        run: python fetch_odds.py "$TODAY" "${END:-$TODAY}" force
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          d="$TODAY"
+          end="${END:-$TODAY}"
+          while [[ ! "$d" > "$end" ]]; do
+            e=$(date -d "$d + 6 days" +%F)
+            if [[ "$e" > "$end" ]]; then e="$end"; fi
+            python fetch_odds.py "$d" "$e" force
+            mkdir -p odds docs/data/odds
+            git add -A odds docs/data/odds
+            git diff --cached --quiet || git commit -m "odds backfill $d-$e"
+            git pull --rebase
+            git push
+            d=$(date -d "$e + 1 day" +%F)
+          done
 
       - name: Force fetch
         if: github.event.inputs.mode == 'force'
@@ -72,10 +87,10 @@ jobs:
       - name: Commit and push
         if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2'
         run: |
-          mkdir -p odds
+          mkdir -p odds docs/data/odds
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -A odds
+          git add -A odds docs/data/odds
           git diff --cached --quiet || git commit -m "odds $TODAY"
           git pull --rebase
           git push
