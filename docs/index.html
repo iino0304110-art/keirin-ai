@@ -39,6 +39,14 @@ select,button,input{font-size:14px}
 .frame h2{font-size:15px;margin:0;color:#d8e03a}
 .frame.hhf{border-color:#e08a3a;background:#1c1814}
 .frame.hhf h2{color:#e08a3a}
+.frame.shf{border-color:#3fbf5a;background:#14201a}
+.frame.shf h2{color:#3fbf5a}
+.tile.sh{border-color:#3fbf5a}
+.tile.sh .vn{color:#3fbf5a}
+tr.evhi td{background:#1f3a24}
+td.ev{white-space:nowrap}
+.evc{font-size:12px;color:#aab;margin:4px 0}
+.evc input{width:60px}
 .card{background:#1f2229;border-radius:14px;padding:12px;margin-top:8px}
 .card h2{font-size:16px;margin:0 0 6px}
 .lines{margin:6px 0;font-size:15px}
@@ -58,6 +66,13 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 <h1>競輪分析AI</h1>
 <div class="top"><select id="day"></select><span id="upd" class="cm"></span><a href="verify.html">検証・設定ページ →</a></div>
 <div class="sum" id="sum"></div>
+
+<div class="frame shf" id="shframe">
+  <h2>勝負レース(期待値)</h2>
+  <div class="evc">期待値 <input type="number" id="evth" step="0.1" inputmode="decimal"> 以上の買い目が <input type="number" id="evn" step="1" inputmode="numeric"> 点以上</div>
+  <div class="sum" id="shsum"></div>
+  <div class="row" id="shtiles"></div>
+</div>
 
 <div class="frame" id="confframe">
   <h2>自信レース</h2>
@@ -106,6 +121,39 @@ const covOf = (r, t) => {
 };
 const isStar = r => covOf(r) >= CFG.th;
 const isHH = r => !!r.hh && r.hh.p >= CFG.hth2;
+
+let ODDS = {};
+const EV = Object.assign({th: 1.0, n: 1}, JSON.parse(localStorage.getItem("evcfg") || "null") || {});
+const OKEY = {f: "fuku", t: "tan", e: "exa"};
+const betList = (r, t) => t === "f" ? (r.fuku || []) : t === "t" ? (r.tan || []) : exTop(r, +t.slice(1));
+const oddsOf = (r, t, c) => {
+  const o = ODDS[r.place + "_" + r.rno];
+  const m = o && o[OKEY[t.charAt(0)]];
+  const v = m ? m[c.join("-")] : null;
+  return v == null ? null : +v;
+};
+const evItems = (r, t) => betList(r, t).map(b => {
+  const o = oddsOf(r, t, b.c);
+  return {c: b.c, p: b.p, o: o, ev: o == null ? null : b.p * o};
+});
+const shList = r => evItems(r, CFG.type).filter(x => x.ev != null && x.ev >= EV.th);
+const isShobu = r => shList(r).length >= EV.n;
+
+function shRes(r) {
+  if (!r.result) return null;
+  const t = CFG.type, L = shList(r), od = r.result.order;
+  const act = isE(t) ? od.slice(0, 2).join("-") : t === "f" ? od.slice().sort((a, b) => a - b).join("-") : od.join("-");
+  const y = isE(t) ? r.result.exa_yen : t === "f" ? r.result.fuku_yen : r.result.tan_yen;
+  let hit = false, pay = 0;
+  L.forEach(x => { if (x.c.join("-") === act) { hit = true; pay += y || 0; } });
+  return {pts: L.length, hit: hit, pay: pay};
+}
+
+function shAgg(rs) {
+  let pts = 0, h = 0, pay = 0;
+  rs.forEach(r => { const s = shRes(r); if (!s) return; pts += s.pts; if (s.hit) h++; pay += s.pay; });
+  return {pts: pts, h: h, stake: pts * 100, pay: pay};
+}
 
 async function jget(u) {
   const r = await fetch(u + "?t=" + Date.now());
@@ -186,6 +234,18 @@ function tileH(r) {
 <div class="st">${st}</div></div>`;
 }
 
+function tileS(r) {
+  const L = shList(r), mx = Math.max(...L.map(x => x.ev)), s = shRes(r);
+  const cls = s ? (s.hit ? "hit" : "miss") : (waiting(r) ? "wait" : "pre");
+  const st = s ? (s.hit ? "的中<br>" + yen(s.pay) : "ハズレ<br>" + r.result.order.join("-")) : (cls === "wait" ? "結果待ち" : "出走前");
+  return `<div class="tile ${cls} sh ${(r.place === SV && r.rno === SR) ? "sel" : ""}" data-v="${r.place}" data-r="${r.rno}">
+<div class="vn">${esc(r.place_name)}</div>
+<div class="rn">${r.rno}R</div>
+<div class="cl">締切 ${esc(r.close || "--:--")}</div>
+<div class="cf">期待値超 ${L.length}点<br>最大 ${mx.toFixed(2)}</div>
+<div class="st">${st}</div></div>`;
+}
+
 function venueList() {
   const m = new Map();
   DAY.races.forEach(r => {
@@ -222,6 +282,15 @@ function renderSummary() {
   $("#sum").innerHTML = `全${DAY.races.length}R ／ 全レース 100円均等買い<br>3連複5点: ${aggText(a)}<br>3連単10点: ${aggText(b)}<br>2連単${EXN()}点: ${aggText(c)}`;
 }
 
+function renderShobu() {
+  const sr = DAY.races.filter(isShobu).sort(byStart);
+  $("#shframe").querySelector("h2").textContent = `勝負レース(${TNAME[CFG.type]} 期待値${EV.th}以上が${EV.n}点以上) ${sr.length}R`;
+  const a = shAgg(sr);
+  const txt = a.pts ? `${a.pts}点中${a.h}レース的中 回収率${(a.pay / a.stake * 100).toFixed(0)}%(投資${a.stake.toLocaleString()}円→${a.pay.toLocaleString()}円)` : "確定した買い目なし";
+  $("#shsum").innerHTML = `期待値${EV.th}以上の買い目だけ100円ずつ: ${txt}<br><span class="cm">オッズは締切の少し前の値。オッズ未取得のレースは対象外</span>`;
+  $("#shtiles").innerHTML = sr.map(tileS).join("") || '<span class="cm">該当レースなし</span>';
+}
+
 function renderConf() {
   const cr = DAY.races.filter(isStar).sort(byStart);
   $("#confframe").querySelector("h2").textContent = `自信レース(${TNAME[CFG.type]} カバー率${Math.round(CFG.th * 100)}%以上) ${cr.length}R`;
@@ -253,13 +322,17 @@ function buy(r, type, list, label) {
     else act = sorted ? r.result.order.slice().sort((a, b) => a - b).join("-") : r.result.order.join("-");
   }
   const cov = list.reduce((s, b) => s + b.p, 0);
+  const od = ODDS[r.place + "_" + r.rno];
   const rows = list.map(b => {
     const c = b.c.join("-");
     const k = [DAY.date, r.place, r.rno, type, c].join("|");
     const mark = act && act === c ? ' <span class="hit">◎的中</span>' : "";
-    return `<tr><td>${c}${mark}</td><td>${pct(b.p)}</td><td><input type="number" step="0.1" inputmode="decimal" data-k="${esc(k)}" data-p="${b.p}" value="${esc(localStorage.getItem(k) || "")}"></td></tr>`;
+    const auto = oddsOf(r, type, b.c);
+    const saved = localStorage.getItem(k);
+    const val = saved ? saved : (auto == null ? "" : auto);
+    return `<tr><td>${c}${mark}</td><td>${pct(b.p)}</td><td><input type="number" step="0.1" inputmode="decimal" data-k="${esc(k)}" data-p="${b.p}" value="${esc(val)}"></td><td class="ev"></td></tr>`;
   }).join("");
-  return `<div class="buy"><b>${label}</b> <span class="cm">合計確率 ${pct(cov)}</span><table><tr><th>買い目</th><th>確率</th><th>オッズ</th></tr>${rows}</table><div class="sumline"></div></div>`;
+  return `<div class="buy"><b>${label}</b> <span class="cm">合計確率 ${pct(cov)}${od ? " ／ オッズ取得 " + esc(od.t) : ""}</span><table><tr><th>買い目</th><th>確率</th><th>オッズ</th><th>期待値</th></tr>${rows}</table><div class="sumline"></div></div>`;
 }
 
 function calc(box) {
@@ -267,7 +340,16 @@ function calc(box) {
   const ins = box.querySelectorAll("input");
   ins.forEach(i => {
     const o = parseFloat(i.value), p = parseFloat(i.dataset.p);
-    if (o > 0) { inv += 1 / o; hp += p; n++; }
+    const tr = i.closest("tr"), cell = tr.querySelector(".ev");
+    if (o > 0) {
+      inv += 1 / o; hp += p; n++;
+      const ev = p * o;
+      cell.textContent = ev.toFixed(2);
+      tr.classList.toggle("evhi", ev >= EV.th);
+    } else {
+      cell.textContent = "";
+      tr.classList.remove("evhi");
+    }
   });
   const out = box.querySelector(".sumline");
   if (!n) { out.textContent = "オッズを入力すると合成オッズを表示"; return; }
@@ -343,6 +425,7 @@ function pickDefault() {
 function render() {
   renderSummary();
   pickDefault();
+  renderShobu();
   renderConf();
   renderHH();
   renderVenues();
@@ -352,10 +435,14 @@ function render() {
 
 async function loadDay(d, force) {
   const t = await jget("data/" + d + ".json");
-  if (!force && t === LAST && d === CUR) return;
+  let ot = "{}";
+  try { ot = await jget("data/odds/" + d + ".json"); } catch (e) {}
+  const all = t + "\n" + ot;
+  if (!force && all === LAST && d === CUR) return;
   if (document.activeElement && document.activeElement.tagName === "INPUT") return;
-  LAST = t; CUR = d;
+  LAST = all; CUR = d;
   DAY = JSON.parse(t);
+  try { ODDS = JSON.parse(ot); } catch (e) { ODDS = {}; }
   render();
   $("#upd").textContent = "更新 " + new Date().toLocaleTimeString("ja-JP");
 }
@@ -374,11 +461,19 @@ document.addEventListener("input", e => {
 });
 
 async function init() {
+  $("#evth").value = EV.th;
+  $("#evn").value = EV.n;
+  ["evth", "evn"].forEach(id => $("#" + id).addEventListener("change", () => {
+    EV.th = parseFloat($("#evth").value) || 1;
+    EV.n = parseInt($("#evn").value) || 1;
+    localStorage.setItem("evcfg", JSON.stringify(EV));
+    if (DAY) render();
+  }));
   INDEX = JSON.parse(await jget("data/index.json"));
   $("#day").innerHTML = INDEX.map(x => `<option value="${x.date}">${x.date}</option>`).join("");
   $("#day").onchange = e => { SV = null; SR = null; loadDay(e.target.value, true); };
   if (INDEX.length) await loadDay(INDEX[0].date, true);
-  setInterval(() => { if (CUR) loadDay($("#day").value).catch(() => {}); if (DAY) { renderConf(); renderHH(); renderVenues(); renderTiles(); } }, 60000);
+  setInterval(() => { if (CUR) loadDay($("#day").value).catch(() => {}); if (DAY) { renderConf(); renderHH(); renderShobu(); renderVenues(); renderTiles(); } }, 60000);
 }
 init().catch(e => { $("#detail").textContent = "読み込みエラー: " + e.message; });
 </script>
