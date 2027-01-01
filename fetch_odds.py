@@ -1,10 +1,10 @@
-import io
 import json
 import os
 import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -15,65 +15,88 @@ JST = timezone(timedelta(hours=9))
 BEFORE_MIN = 12
 AFTER_MIN = 1
 SLEEP = 1.0
-FIELDS = ["日付", "場コード", "レース", "式別", "組番", "オッズ", "発売票数", "取得時刻"]
+BET_TYPES = ["nirentan", "sanrentan", "sanrenfuku"]
+BET_LABEL = {"nirentan": "2車単", "sanrentan": "3連単", "sanrenfuku": "3連複"}
+FIELDS = ["日付", "場コード", "レース", "式別", "組番", "オッズ", "取得時刻", "その他"]
+_printed = set()
 
 
-def get(url):
-    h = {"User-Agent": "Mozilla/5.0 (keirin-ai personal research)"}
+def get_json(url, referer):
+    h = {
+        "User-Agent": "Mozilla/5.0 (keirin-ai personal research)",
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+        "X-Requested-With": "XMLHttpRequest",
+        "Referer": referer,
+    }
     for _ in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30) as f:
-                return f.read().decode("utf-8", "replace")
+                return json.loads(f.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:
+            print("  http", e.code, url)
             if e.code in (400, 403, 404, 410, 422):
                 return None
             time.sleep(3)
-        except Exception:
+        except Exception as e:
+            print("  error", e)
             time.sleep(3)
     return None
 
 
 def to_float(x):
     try:
-        return float(str(x).replace(",", "").strip())
+        v = float(str(x).replace(",", "").strip())
+        return v if v > 0 else None
     except Exception:
         return None
 
 
-def parse_exacta(html):
-    m = re.search(r"発売票数[：:]\s*([\d,]+)", html)
-    votes = int(m.group(1).replace(",", "")) if m else None
-    try:
-        tables = pd.read_html(io.StringIO(html), header=None)
-    except Exception:
-        return [], votes
-    for t in tables:
-        cols = ["" if str(c).startswith("Unnamed") else str(c).strip() for c in t.columns]
-        rows = ([] if cols[0].isdigit() else [cols]) + t.fillna("").astype(str).values.tolist()
-        if not any(r and r[0].strip() == "名前" for r in rows):
-            continue
-        head = None
-        for r in rows:
-            if r and r[0].strip() == "" and len(r) > 2 and r[1].strip().isdigit():
-                head = [x.strip() for x in r]
-                break
-        if head is None:
-            continue
-        out = []
-        for r in rows:
-            c1 = r[0].strip()
-            if not c1.isdigit():
-                continue
-            for j in range(1, len(r) - 1):
-                c2 = head[j] if j < len(head) else ""
-                if not c2.isdigit() or c2 == c1:
-                    continue
-                v = to_float(r[j])
-                if v is not None and v > 0:
-                    out.append((f"{c1}-{c2}", v))
-        if out:
-            return out, votes
-    return [], votes
+def odds_of(rec):
+    for k in ["odds", "odds_value", "odd", "rate", "payout", "value"]:
+        if k in rec and to_float(rec[k]) is not None:
+            return to_float(rec[k]), k
+    for k, v in rec.items():
+        if "odds" in str(k).lower() and to_float(v) is not None:
+            return to_float(v), k
+    return None, None
+
+
+def records(data):
+    out = []
+    for rec in (data or {}).get("odds") or []:
+        if isinstance(rec, dict) and rec.get("bet_type") in BET_TYPES:
+            out.append(rec)
+    return out
+
+
+def build_rows(date_s, v, rno, recs, now):
+    rows = []
+    for rec in recs:
+        bt = rec.get("bet_type")
+        key = (bt, tuple(sorted(rec.keys())))
+        if key not in _printed:
+            _printed.add(key)
+            print("  sample", bt, json.dumps(rec, ensure_ascii=False)[:300], flush=True)
+        o, k = odds_of(rec)
+        extra = ""
+        if o is None:
+            extra = json.dumps({a: b for a, b in rec.items() if a not in ("bet_type", "deme")}, ensure_ascii=False)
+        rows.append({
+            "日付": date_s, "場コード": v, "レース": rno, "式別": BET_LABEL.get(bt, bt),
+            "組番": rec.get("deme"), "オッズ": o, "取得時刻": now.strftime("%H:%M"), "その他": extra,
+        })
+    return rows
+
+
+def save(date_s, v, rno, rows):
+    os.makedirs("odds", exist_ok=True)
+    path = f"odds/odds_{date_s}.csv.gz"
+    new = pd.DataFrame(rows, columns=FIELDS)
+    if os.path.exists(path):
+        old = pd.read_csv(path, encoding="utf-8-sig")
+        keep = ~((old["場コード"] == v) & (old["レース"] == rno))
+        new = pd.concat([old[keep], new], ignore_index=True)
+    new.to_csv(path, index=False, encoding="utf-8-sig", compression="gzip")
 
 
 def load_races(date_s):
@@ -89,20 +112,6 @@ def minutes(hm):
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
 
-def save(date_s, v, rno, bet, rows, votes, now):
-    os.makedirs("odds", exist_ok=True)
-    path = f"odds/odds_{date_s}.csv"
-    new = pd.DataFrame([{
-        "日付": date_s, "場コード": v, "レース": rno, "式別": bet, "組番": c, "オッズ": o,
-        "発売票数": votes, "取得時刻": now.strftime("%H:%M"),
-    } for c, o in rows], columns=FIELDS)
-    if os.path.exists(path):
-        old = pd.read_csv(path, encoding="utf-8-sig")
-        keep = ~((old["場コード"] == v) & (old["レース"] == rno) & (old["式別"] == bet))
-        new = pd.concat([old[keep], new], ignore_index=True)
-    new.to_csv(path, index=False, encoding="utf-8-sig")
-
-
 def main(date_s=None, force=False):
     now = datetime.now(JST)
     date_s = date_s or now.date().isoformat()
@@ -115,16 +124,19 @@ def main(date_s=None, force=False):
         if not force and not (cm - BEFORE_MIN <= nowm <= cm + AFTER_MIN):
             continue
         v, rno = int(r["place"]), int(r["rno"])
-        html = get(f"{ROOT}/keirin/athletes/{date_s}/{v}/{rno}?bet_type=nirentan&odds=1")
+        q = urllib.parse.urlencode({"open_day": date_s, "vel_code": v, "race_num": rno})
+        data = get_json(f"{ROOT}/api/keirin/odds_per_race?{q}",
+                        f"{ROOT}/keirin/athletes/{date_s}/{v}/{rno}?odds=1")
         time.sleep(SLEEP)
-        if not html:
+        recs = records(data)
+        if not recs:
+            print("no odds", v, rno, (list(data.keys()) if isinstance(data, dict) else type(data)), flush=True)
             continue
-        rows, votes = parse_exacta(html)
-        if not rows:
-            continue
-        save(date_s, v, rno, "2車単", rows, votes, now)
+        rows = build_rows(date_s, v, rno, recs, now)
+        save(date_s, v, rno, rows)
         saved += 1
-        print("saved odds", v, rno, "2車単", len(rows), "combos", flush=True)
+        n_ok = sum(1 for x in rows if x["オッズ"] is not None)
+        print("saved odds", v, rno, len(rows), "rows,", n_ok, "with odds", flush=True)
     print("done. races saved:", saved)
 
 
