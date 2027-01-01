@@ -46,7 +46,7 @@ select,button,input{font-size:14px}
 tr.evhi td{background:#1f3a24}
 td.ev{white-space:nowrap}
 .evc{font-size:12px;color:#aab;margin:4px 0}
-.evc input{width:60px}
+.evc input{width:64px}
 .card{background:#1f2229;border-radius:14px;padding:12px;margin-top:8px}
 .card h2{font-size:16px;margin:0 0 6px}
 .lines{margin:6px 0;font-size:15px}
@@ -69,7 +69,9 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 
 <div class="frame shf" id="shframe">
   <h2>勝負レース(期待値)</h2>
-  <div class="evc">期待値 <input type="number" id="evth" step="0.1" inputmode="decimal"> 以上の買い目が <input type="number" id="evn" step="1" inputmode="numeric"> 点以上</div>
+  <div class="evc">選定方式 <select id="evmode"><option value="0">買い目の期待値</option><option value="1">期待回収率+合成オッズ</option></select></div>
+  <div class="evc" id="evc0">期待値 <input type="number" id="evth" step="0.1" inputmode="decimal"> 以上の買い目が <input type="number" id="evn" step="1" inputmode="numeric"> 点以上</div>
+  <div class="evc" id="evc1">期待回収率 <input type="number" id="evrr" step="5" inputmode="decimal"> %以上 ／ 合成オッズ <input type="number" id="evso" step="0.5" inputmode="decimal"> 倍以上</div>
   <div class="sum" id="shsum"></div>
   <div class="row" id="shtiles"></div>
 </div>
@@ -123,7 +125,7 @@ const isStar = r => covOf(r) >= CFG.th;
 const isHH = r => !!r.hh && r.hh.p >= CFG.hth2;
 
 let ODDS = {};
-const EV = Object.assign({th: 1.0, n: 1}, JSON.parse(localStorage.getItem("evcfg") || "null") || {});
+const EV = Object.assign({th: 1.0, n: 1, mode: 0, rr: 100, so: 5}, JSON.parse(localStorage.getItem("evcfg") || "null") || {});
 const OKEY = {f: "fuku", t: "tan", e: "exa"};
 const betList = (r, t) => t === "f" ? (r.fuku || []) : t === "t" ? (r.tan || []) : exTop(r, +t.slice(1));
 const oddsOf = (r, t, c) => {
@@ -136,23 +138,78 @@ const evItems = (r, t) => betList(r, t).map(b => {
   const o = oddsOf(r, t, b.c);
   return {c: b.c, p: b.p, o: o, ev: o == null ? null : b.p * o};
 });
-const shList = r => evItems(r, CFG.type).filter(x => x.ev != null && x.ev >= EV.th);
-const isShobu = r => shList(r).length >= EV.n;
+
+function synth(r, t) {
+  const L = betList(r, t);
+  if (!L.length) return null;
+  let inv = 0, hp = 0;
+  for (const b of L) {
+    const o = oddsOf(r, t, b.c);
+    if (o == null || !(o > 0)) return null;
+    inv += 1 / o;
+    hp += b.p;
+  }
+  const syn = 1 / inv;
+  return {syn: syn, hp: hp, rr: hp * syn};
+}
+
+function shList(r) {
+  if (EV.mode === 1) return evItems(r, CFG.type).filter(x => x.o != null);
+  return evItems(r, CFG.type).filter(x => x.ev != null && x.ev >= EV.th);
+}
+
+function isShobu(r) {
+  if (EV.mode === 1) {
+    const s = synth(r, CFG.type);
+    return !!s && s.rr * 100 >= EV.rr && s.syn >= EV.so;
+  }
+  return shList(r).length >= EV.n;
+}
+
+function actOf(r) {
+  const t = CFG.type, od = r.result.order;
+  return isE(t) ? od.slice(0, 2).join("-") : t === "f" ? od.slice().sort((a, b) => a - b).join("-") : od.join("-");
+}
+function yenOf(r) {
+  const t = CFG.type;
+  return isE(t) ? r.result.exa_yen : t === "f" ? r.result.fuku_yen : r.result.tan_yen;
+}
 
 function shRes(r) {
   if (!r.result) return null;
-  const t = CFG.type, L = shList(r), od = r.result.order;
-  const act = isE(t) ? od.slice(0, 2).join("-") : t === "f" ? od.slice().sort((a, b) => a - b).join("-") : od.join("-");
-  const y = isE(t) ? r.result.exa_yen : t === "f" ? r.result.fuku_yen : r.result.tan_yen;
+  const L = shList(r), act = actOf(r), y = yenOf(r);
   let hit = false, pay = 0;
   L.forEach(x => { if (x.c.join("-") === act) { hit = true; pay += y || 0; } });
   return {pts: L.length, hit: hit, pay: pay};
+}
+
+function shResW(r) {
+  if (!r.result) return null;
+  const L = evItems(r, CFG.type).filter(x => x.o != null);
+  if (!L.length) return null;
+  let inv = 0;
+  L.forEach(x => { inv += 1 / x.o; });
+  const act = actOf(r), y = yenOf(r);
+  let hit = false, pay = 0;
+  L.forEach(x => {
+    if (x.c.join("-") === act) {
+      hit = true;
+      pay += (1000 * (1 / x.o) / inv / 100) * (y || 0);
+    }
+  });
+  return {stake: 1000, hit: hit, pay: pay};
 }
 
 function shAgg(rs) {
   let pts = 0, h = 0, pay = 0;
   rs.forEach(r => { const s = shRes(r); if (!s) return; pts += s.pts; if (s.hit) h++; pay += s.pay; });
   return {pts: pts, h: h, stake: pts * 100, pay: pay};
+}
+
+function shAggW(rs) {
+  let n = 0, h = 0, pay = 0;
+  rs.forEach(r => { const s = shResW(r); if (!s) return; n++; if (s.hit) h++; pay += s.pay; });
+  return {n: n, h: h, stake: n * 1000, pay: pay};
 }
 
 async function jget(u) {
@@ -235,14 +292,22 @@ function tileH(r) {
 }
 
 function tileS(r) {
-  const L = shList(r), mx = Math.max(...L.map(x => x.ev)), s = shRes(r);
+  let info;
+  if (EV.mode === 1) {
+    const q = synth(r, CFG.type);
+    info = `期待回収率 ${(q.rr * 100).toFixed(0)}%<br>合成 ${q.syn.toFixed(1)}倍`;
+  } else {
+    const L = shList(r), mx = Math.max(...L.map(x => x.ev));
+    info = `期待値超 ${L.length}点<br>最大 ${mx.toFixed(2)}`;
+  }
+  const s = EV.mode === 1 ? shResW(r) : shRes(r);
   const cls = s ? (s.hit ? "hit" : "miss") : (waiting(r) ? "wait" : "pre");
-  const st = s ? (s.hit ? "的中<br>" + yen(s.pay) : "ハズレ<br>" + r.result.order.join("-")) : (cls === "wait" ? "結果待ち" : "出走前");
+  const st = s ? (s.hit ? "的中<br>" + yen(Math.round(s.pay)) : "ハズレ<br>" + r.result.order.join("-")) : (cls === "wait" ? "結果待ち" : "出走前");
   return `<div class="tile ${cls} sh ${(r.place === SV && r.rno === SR) ? "sel" : ""}" data-v="${r.place}" data-r="${r.rno}">
 <div class="vn">${esc(r.place_name)}</div>
 <div class="rn">${r.rno}R</div>
 <div class="cl">締切 ${esc(r.close || "--:--")}</div>
-<div class="cf">期待値超 ${L.length}点<br>最大 ${mx.toFixed(2)}</div>
+<div class="cf">${info}</div>
 <div class="st">${st}</div></div>`;
 }
 
@@ -284,10 +349,19 @@ function renderSummary() {
 
 function renderShobu() {
   const sr = DAY.races.filter(isShobu).sort(byStart);
-  $("#shframe").querySelector("h2").textContent = `勝負レース(${TNAME[CFG.type]} 期待値${EV.th}以上が${EV.n}点以上) ${sr.length}R`;
+  const ttl = EV.mode === 1
+    ? `勝負レース(${TNAME[CFG.type]} 期待回収率${EV.rr}%以上・合成オッズ${EV.so}倍以上) ${sr.length}R`
+    : `勝負レース(${TNAME[CFG.type]} 期待値${EV.th}以上が${EV.n}点以上) ${sr.length}R`;
+  $("#shframe").querySelector("h2").textContent = ttl;
   const a = shAgg(sr);
   const txt = a.pts ? `${a.pts}点中${a.h}レース的中 回収率${(a.pay / a.stake * 100).toFixed(0)}%(投資${a.stake.toLocaleString()}円→${a.pay.toLocaleString()}円)` : "確定した買い目なし";
-  $("#shsum").innerHTML = `期待値${EV.th}以上の買い目だけ100円ずつ: ${txt}<br><span class="cm">オッズは締切の少し前の値。オッズ未取得のレースは対象外</span>`;
+  if (EV.mode === 1) {
+    const w = shAggW(sr);
+    const wt = w.n ? `${w.n}R中${w.h}的中 回収率${(w.pay / w.stake * 100).toFixed(0)}%(投資${w.stake.toLocaleString()}円→${Math.round(w.pay).toLocaleString()}円)` : "確定レースなし";
+    $("#shsum").innerHTML = `買い目を100円ずつ: ${txt}<br>払戻をそろえる配分(1レース1,000円): ${wt}<br><span class="cm">券種の買い目すべての合計です。オッズは締切の少し前の値。オッズ未取得の買い目があるレースは対象外</span>`;
+  } else {
+    $("#shsum").innerHTML = `期待値${EV.th}以上の買い目だけ100円ずつ: ${txt}<br><span class="cm">オッズは締切の少し前の値。オッズ未取得のレースは対象外</span>`;
+  }
   $("#shtiles").innerHTML = sr.map(tileS).join("") || '<span class="cm">該当レースなし</span>';
 }
 
@@ -460,13 +534,30 @@ document.addEventListener("input", e => {
   }
 });
 
+function numOf(id, def) {
+  const v = parseFloat($("#" + id).value);
+  return isNaN(v) ? def : v;
+}
+function syncEv() {
+  $("#evc0").style.display = EV.mode === 1 ? "none" : "";
+  $("#evc1").style.display = EV.mode === 1 ? "" : "none";
+}
+
 async function init() {
+  $("#evmode").value = EV.mode;
   $("#evth").value = EV.th;
   $("#evn").value = EV.n;
-  ["evth", "evn"].forEach(id => $("#" + id).addEventListener("change", () => {
-    EV.th = parseFloat($("#evth").value) || 1;
-    EV.n = parseInt($("#evn").value) || 1;
+  $("#evrr").value = EV.rr;
+  $("#evso").value = EV.so;
+  syncEv();
+  ["evmode", "evth", "evn", "evrr", "evso"].forEach(id => $("#" + id).addEventListener("change", () => {
+    EV.mode = +$("#evmode").value === 1 ? 1 : 0;
+    EV.th = numOf("evth", 1);
+    EV.n = Math.max(1, Math.round(numOf("evn", 1)));
+    EV.rr = numOf("evrr", 100);
+    EV.so = numOf("evso", 5);
     localStorage.setItem("evcfg", JSON.stringify(EV));
+    syncEv();
     if (DAY) render();
   }));
   INDEX = JSON.parse(await jget("data/index.json"));
