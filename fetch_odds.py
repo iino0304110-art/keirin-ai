@@ -112,35 +112,67 @@ def minutes(hm):
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
 
-def main(date_s=None, force=False):
+def saved_keys(date_s):
+    path = f"odds/odds_{date_s}.csv.gz"
+    if not os.path.exists(path):
+        return set()
+    try:
+        d = pd.read_csv(path, encoding="utf-8-sig", usecols=["場コード", "レース"]).drop_duplicates()
+        return set(zip(d["場コード"].astype(int), d["レース"].astype(int)))
+    except Exception:
+        return set()
+
+
+def run_day(date_s, force, today, deadline):
     now = datetime.now(JST)
-    date_s = date_s or now.date().isoformat()
     nowm = now.hour * 60 + now.minute
+    past = date_s != today
+    have = saved_keys(date_s) if past else set()
     saved = 0
     for r in load_races(date_s):
-        cm = minutes(r.get("close"))
-        if cm is None:
-            continue
-        if not force and not (cm - BEFORE_MIN <= nowm <= cm + AFTER_MIN):
-            continue
+        if time.time() > deadline:
+            print("time limit reached", date_s, flush=True)
+            return saved, True
         v, rno = int(r["place"]), int(r["rno"])
+        if past:
+            if (v, rno) in have:
+                continue
+        else:
+            cm = minutes(r.get("close"))
+            if cm is None:
+                continue
+            if not force and not (cm - BEFORE_MIN <= nowm <= cm + AFTER_MIN):
+                continue
         q = urllib.parse.urlencode({"open_day": date_s, "vel_code": v, "race_num": rno})
         data = get_json(f"{ROOT}/api/keirin/odds_per_race?{q}",
                         f"{ROOT}/keirin/athletes/{date_s}/{v}/{rno}?odds=1")
         time.sleep(SLEEP)
         recs = records(data)
         if not recs:
-            print("no odds", v, rno, (list(data.keys()) if isinstance(data, dict) else type(data)), flush=True)
+            print("no odds", date_s, v, rno, (list(data.keys()) if isinstance(data, dict) else type(data)), flush=True)
             continue
-        rows = build_rows(date_s, v, rno, recs, now)
+        rows = build_rows(date_s, v, rno, recs, datetime.now(JST))
         save(date_s, v, rno, rows)
         saved += 1
         n_ok = sum(1 for x in rows if x["オッズ"] is not None)
-        print("saved odds", v, rno, len(rows), "rows,", n_ok, "with odds", flush=True)
-    print("done. races saved:", saved)
+        print("saved odds", date_s, v, rno, len(rows), "rows,", n_ok, "with odds", flush=True)
+    return saved, False
 
 
 if __name__ == "__main__":
-    a = sys.argv[1] if len(sys.argv) > 1 else ""
-    force = len(sys.argv) > 2 and sys.argv[2] == "force"
-    main(a or None, force)
+    args = sys.argv[1:]
+    force = "force" in args
+    dates = [a for a in args if re.match(r"^\d{4}-\d{2}-\d{2}$", a)]
+    today = datetime.now(JST).date().isoformat()
+    start = datetime.fromisoformat(dates[0]).date() if dates else datetime.now(JST).date()
+    end = datetime.fromisoformat(dates[1]).date() if len(dates) > 1 else start
+    deadline = time.time() + 45 * 60
+    total = 0
+    d = start
+    while d <= end:
+        n, stop = run_day(d.isoformat(), force, today, deadline)
+        total += n
+        if stop:
+            break
+        d += timedelta(days=1)
+    print("done. races saved:", total)
