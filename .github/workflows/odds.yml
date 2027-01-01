@@ -13,12 +13,6 @@ on:
       date:
         description: "日付 YYYY-MM-DD(空欄なら今日)"
         required: false
-      venue:
-        description: "exploreの場コード(例 28)"
-        required: false
-      race:
-        description: "exploreのレース番号(例 3)"
-        required: false
 
 permissions:
   contents: write
@@ -49,7 +43,7 @@ jobs:
 
       - name: Explore
         if: github.event.inputs.mode == 'explore'
-        run: python explore_odds.py "$TODAY" "${{ github.event.inputs.venue }}" "${{ github.event.inputs.race }}"
+        run: python explore_odds.py "$TODAY"
 
       - name: Force fetch
         if: github.event.inputs.mode == 'force'
@@ -62,6 +56,7 @@ jobs:
       - name: Commit and push
         if: github.event.inputs.mode != 'explore'
         run: |
+          mkdir -p odds
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add -A odds
