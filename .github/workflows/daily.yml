@@ -54,6 +54,10 @@ jobs:
         continue-on-error: true
         run: python build_site_odds.py
 
+      - name: Rebuild EV report
+        continue-on-error: true
+        run: python build_ev_report.py
+
       - name: Commit and push
         run: |
           git config user.name "github-actions"
