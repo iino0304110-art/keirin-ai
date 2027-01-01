@@ -99,6 +99,41 @@ def save(date_s, v, rno, rows):
     new.to_csv(path, index=False, encoding="utf-8-sig", compression="gzip")
 
 
+def site_combos(r):
+    tan = [z["c"] for z in (r.get("tan") or [])]
+    fuku = [z["c"] for z in (r.get("fuku10") or r.get("fuku") or [])]
+    exa = [z["c"] for z in (r.get("exa") or [])]
+    return tan, fuku, exa
+
+
+def save_site(date_s, v, rno, r, rows):
+    look = {(x["式別"], str(x["組番"])): x["オッズ"] for x in rows}
+
+    def pick(label, combos):
+        out = {}
+        for c in combos:
+            k = "-".join(str(i) for i in c)
+            o = look.get((label, k))
+            if o is not None:
+                out[k] = o
+        return out
+
+    tan, fuku, exa = site_combos(r)
+    obj = {"t": rows[0]["取得時刻"], "tan": pick("3連単", tan), "fuku": pick("3連複", fuku), "exa": pick("2車単", exa)}
+    os.makedirs("docs/data/odds", exist_ok=True)
+    path = f"docs/data/odds/{date_s}.json"
+    data = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fp:
+                data = json.load(fp)
+        except Exception:
+            data = {}
+    data[f"{v}_{rno}"] = obj
+    with open(path, "w", encoding="utf-8") as fp:
+        json.dump(data, fp, ensure_ascii=False, separators=(",", ":"))
+
+
 def load_races(date_s):
     p = f"docs/data/{date_s}.json"
     if not os.path.exists(p):
@@ -156,6 +191,7 @@ def run_day(date_s, force, today, deadline):
             print("no odds", date_s, v, rno, flush=True)
             continue
         save(date_s, v, rno, rows)
+        save_site(date_s, v, rno, r, rows)
         saved += 1
         n_ok = sum(1 for x in rows if x["オッズ"] is not None)
         print("saved odds", date_s, v, rno, len(rows), "rows,", n_ok, "with odds", flush=True)
