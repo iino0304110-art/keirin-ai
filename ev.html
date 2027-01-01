@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>期待値の検証</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:10px;background:#15171c;color:#e8e8e8;font-family:-apple-system,sans-serif;font-size:14px}
+h1{font-size:17px;margin:2px 0 8px}
+h3{font-size:14px;margin:14px 0 4px}
+a{color:#6cd}
+select,button,input{font-size:14px}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.ctl label{font-size:12px;color:#aab}
+.sum{font-size:12px;color:#aab;margin:6px 0;line-height:1.6}
+table{border-collapse:collapse;width:100%;margin:6px 0}
+th,td{border-bottom:1px solid #333;padding:4px;text-align:right;font-size:12px}
+th:first-child,td:first-child{text-align:left}
+th{color:#99a;font-weight:normal}
+tr.sel td{background:#1d3340}
+tr.pos td.roi{color:#7df08e;font-weight:bold}
+tr.neg td.roi{color:#f08a8a}
+.cm{color:#9a9fb0;font-size:12px}
+.card{background:#1f2229;border-radius:14px;padding:12px;margin-top:10px}
+.big{font-size:15px;line-height:1.7}
+.note{font-size:12px;color:#99a;margin-top:10px;line-height:1.6}
+.pos{color:#7df08e}
+.neg{color:#f08a8a}
+</style>
+</head>
+<body>
+<h1>期待値の検証</h1>
+<div><a href="index.html">← 予想ページ</a> ／ <a href="verify.html">検証・設定ページ</a></div>
+<div class="ctl">
+  <label>買い目 <select id="type"></select></label>
+  <label>点数 <select id="n"></select></label>
+</div>
+<div class="ctl">
+  <label>期間 <select id="from"></select></label>
+  <label>〜 <select id="to"></select></label>
+</div>
+<div class="sum" id="st">読み込み中…</div>
+
+<div class="card">
+  <h3 style="margin-top:0">期待値の基準ごとの回収率</h3>
+  <div class="cm">期待値の基準以上の買い目だけを、100円ずつ買った場合です。行をタップすると、下に日別が出ます。</div>
+  <table id="ths"></table>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0" id="dayttl">日別</h3>
+  <div class="big" id="daysum"></div>
+  <table id="days"></table>
+</div>
+
+<div class="note">
+期待値=モデルの確率×オッズ。オッズは、過去の日は確定値、今日は締切の少し前の値です。「全買い」は、基準なしで、すべての買い目を買った場合で、比べる基準になります。<br>
+「何点以上」は、基準を超えた買い目が、そのレースに、何点以上あるときだけ買う条件です。<br>
+的中したレースが少ないうちは、回収率が、大きくぶれます。基準を、結果を見てから選ぶと、実際より、よく見えます。期間を分けて、別の期間でも、同じ傾向か、確かめてください。分析・シミュレーション用で、今後を保証しません。
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const TYPES = ["f", "t", "e3", "e4", "e5"];
+const TNAME = {f: "3連複5点", t: "3連単10点", e3: "2連単3点", e4: "2連単4点", e5: "2連単5点"};
+const THS = [0, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0];
+const NS = [1, 2, 3];
+const DAYS = {};
+let SEL = 3;
+const CFG = JSON.parse(localStorage.getItem("cfg") || "null") || {};
+const lsv = JSON.parse(localStorage.getItem("evview") || "null") || {};
+
+async function jget(u) {
+  const r = await fetch(u + "?t=" + Date.now());
+  if (!r.ok) throw new Error(u + " " + r.status);
+  return r.text();
+}
+
+function dates() { return Object.keys(DAYS).sort(); }
+
+function sumRange(t, i, j, from, to) {
+  const a = [0, 0, 0, 0];
+  dates().forEach(d => {
+    if (d < from || d > to) return;
+    const c = DAYS[d][t][i][j];
+    for (let k = 0; k < 4; k++) a[k] += c[k];
+  });
+  return a;
+}
+
+const yen = x => Number(x).toLocaleString() + "円";
+const roiTxt = (stake, pay) => stake ? (pay / stake * 100).toFixed(0) + "%" : "-";
+
+function render() {
+  const t = $("#type").value, j = +$("#n").value, from = $("#from").value, to = $("#to").value;
+  localStorage.setItem("evview", JSON.stringify({type: t, n: j, from: from, to: to}));
+  let rows = "";
+  THS.forEach((th, i) => {
+    const a = sumRange(t, i, j, from, to);
+    const stake = a[1] * 100, roi = stake ? a[3] / stake : null;
+    const cls = (i === SEL ? "sel " : "") + (roi == null ? "" : roi >= 1 ? "pos" : "neg");
+    rows += `<tr class="${cls}" data-i="${i}"><td>${i === 0 ? "全買い" : "期待値" + th.toFixed(1) + "以上"}</td><td>${a[0]}</td><td>${a[1]}</td><td>${a[2]}</td><td>${a[0] ? (a[2] / a[0] * 100).toFixed(0) + "%" : "-"}</td><td class="roi">${roiTxt(stake, a[3])}</td></tr>`;
+  });
+  $("#ths").innerHTML = `<tr><th>基準</th><th>レース</th><th>買い目</th><th>的中</th><th>的中率</th><th>回収率</th></tr>` + rows;
+
+  const th = THS[SEL];
+  $("#dayttl").textContent = `日別(${SEL === 0 ? "全買い" : "期待値" + th.toFixed(1) + "以上"}・${TNAME[t]}・${NS[j]}点以上)`;
+  const tot = sumRange(t, SEL, j, from, to);
+  const st = tot[1] * 100;
+  $("#daysum").innerHTML = tot[0] ? `${tot[0]}レース ${tot[1]}点 的中${tot[2]}レース<br>投資${yen(st)} → 払戻${yen(tot[3])} ／ 回収率 <b class="${tot[3] >= st ? "pos" : "neg"}">${roiTxt(st, tot[3])}</b> ／ 収支 <b class="${tot[3] >= st ? "pos" : "neg"}">${(tot[3] - st >= 0 ? "+" : "") + (tot[3] - st).toLocaleString()}円</b>` : "該当なし";
+  const ds = dates().filter(d => d >= from && d <= to);
+  let cum = 0, body = "";
+  const list = [];
+  ds.forEach(d => {
+    const c = DAYS[d][t][SEL][j];
+    const stake = c[1] * 100;
+    cum += c[3] - stake;
+    list.push(`<tr><td>${d}</td><td>${c[0]}</td><td>${c[1]}</td><td>${c[2]}</td><td>${roiTxt(stake, c[3])}</td><td class="${cum >= 0 ? "pos" : "neg"}">${(cum >= 0 ? "+" : "") + cum.toLocaleString()}</td></tr>`);
+  });
+  body = list.reverse().join("");
+  $("#days").innerHTML = `<tr><th>日付</th><th>レース</th><th>買い目</th><th>的中</th><th>回収率</th><th>累計収支</th></tr>` + body;
+}
+
+async function loadAll(idx) {
+  const ds = idx.map(x => x.date);
+  let p = 0, done = 0;
+  async function worker() {
+    while (p < ds.length) {
+      const d = ds[p++];
+      try {
+        const o = JSON.parse(await jget("data/ev/" + d + ".json"));
+        DAYS[d] = o.c;
+      } catch (e) {}
+      done++;
+      if (done % 10 === 0 || done === ds.length) $("#st").textContent = `読み込み ${done}/${ds.length}`;
+    }
+  }
+  await Promise.all(Array.from({length: 8}, worker));
+}
+
+async function init() {
+  $("#type").innerHTML = TYPES.map(t => `<option value="${t}">${TNAME[t]}</option>`).join("");
+  $("#n").innerHTML = NS.map((n, j) => `<option value="${j}">${n}点以上</option>`).join("");
+  if (lsv.type && TNAME[lsv.type]) $("#type").value = lsv.type;
+  else if (CFG.type && TNAME[CFG.type]) $("#type").value = CFG.type;
+  if (lsv.n != null) $("#n").value = lsv.n;
+  const idx = JSON.parse(await jget("data/index.json"));
+  await loadAll(idx);
+  const ds = dates();
+  if (!ds.length) { $("#st").textContent = "オッズのある日がまだありません"; return; }
+  const opts = ds.map(d => `<option value="${d}">${d}</option>`).join("");
+  $("#from").innerHTML = opts;
+  $("#to").innerHTML = opts;
+  $("#from").value = (lsv.from && ds.includes(lsv.from)) ? lsv.from : ds[0];
+  $("#to").value = (lsv.to && ds.includes(lsv.to)) ? lsv.to : ds[ds.length - 1];
+  $("#st").textContent = `オッズのある日: ${ds.length}日(${ds[0]}〜${ds[ds.length - 1]})`;
+  ["type", "n", "from", "to"].forEach(id => $("#" + id).addEventListener("change", render));
+  $("#ths").addEventListener("click", e => {
+    const tr = e.target.closest("tr[data-i]");
+    if (tr) { SEL = +tr.dataset.i; render(); }
+  });
+  render();
+}
+init().catch(e => { $("#st").textContent = "読み込みエラー: " + e.message; });
+</script>
+</body>
+</html>
