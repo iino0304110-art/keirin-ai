@@ -11,6 +11,8 @@ THS = [0, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0]
 NS = [1, 2, 3]
 CAPS = [0, 50, 20]
 BANDS = [0, 5, 10, 20, 50, 100, 300]
+RRS = [0, 70, 80, 90, 100, 110, 120, 150]
+SOS = [0, 3, 5, 7, 10, 15, 20]
 FIT_START = "2026-07-01"
 FIT_END = "2026-09-30"
 OKEY = {"f": "fuku", "t": "tan", "e": "exa"}
@@ -177,13 +179,44 @@ def add_cells(cells_t, items_ev, act, y):
                     c[3] += y
 
 
+def add_grid(grid_t, items, probs, act, y):
+    inv = sum(1.0 / od for p, od, k in items)
+    syn = 1.0 / inv
+    rr = sum(probs) * syn * 100
+    hit_od = None
+    for p, od, k in items:
+        if k == act:
+            hit_od = od
+    hit = hit_od is not None
+    if hit and y is None:
+        return
+    stake = len(items) * 100
+    pay = y if hit else 0
+    payw = (1000.0 * (1.0 / hit_od) / inv / 100.0) * y if hit else 0.0
+    for ri, rt in enumerate(RRS):
+        if rr < rt:
+            continue
+        for si, st in enumerate(SOS):
+            if syn < st:
+                continue
+            c = grid_t[ri][si]
+            c[0] += 1
+            c[1] += 1 if hit else 0
+            c[2] += stake
+            c[3] += pay
+            c[4] += payw
+
+
 def build_day(date_s, params):
     rr = load_day(date_s)
     if rr is None:
         return None
     mk = lambda: {t: [[[[0, 0, 0, 0] for _ in NS] for _ in THS] for _ in CAPS] for t in TYPES}
+    mg = lambda: {t: [[[0, 0, 0, 0, 0.0] for _ in SOS] for _ in RRS] for t in TYPES}
     raw = mk()
     cal = mk()
+    gr = mg()
+    gh = mg()
     bands = {t: [[0, 0, 0, 0.0, 0.0] for _ in BANDS] for t in TYPES}
     for r, o in rr:
         for t in TYPES:
@@ -207,11 +240,18 @@ def build_day(date_s, params):
                     row[2] += y
             add_cells(raw[t], [(p * od, od, k) for p, od, k in items], act, y)
             add_cells(cal[t], [(q * od, od, k) for (p, od, k), q in zip(items, qs)], act, y)
+            if len(items) == len(bets(r, t)):
+                add_grid(gr[t], items, [p for p, od, k in items], act, y)
+                add_grid(gh[t], items, qs, act, y)
     for t in TYPES:
         for row in bands[t]:
             row[3] = round(row[3], 4)
             row[4] = round(row[4], 4)
-    return raw, cal, bands
+        for g in (gr, gh):
+            for rw in g[t]:
+                for c in rw:
+                    c[4] = round(c[4], 1)
+    return raw, cal, bands, gr, gh
 
 
 def main(dates):
@@ -267,9 +307,9 @@ def main(dates):
         res = build_day(d, params)
         if res is None:
             continue
-        raw, cal, bands = res
+        raw, cal, bands, gr, gh = res
         with open(f"docs/data/ev/{d}.json", "w", encoding="utf-8") as fp:
-            json.dump({"d": d, "c": raw, "k": cal, "b": bands}, fp, separators=(",", ":"))
+            json.dump({"d": d, "c": raw, "k": cal, "b": bands, "g": gr, "h": gh}, fp, separators=(",", ":"))
         n += 1
     print("ev report days:", n)
 
