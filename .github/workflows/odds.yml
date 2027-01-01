@@ -68,14 +68,20 @@ jobs:
             e=$(date -d "$d + 6 days" +%F)
             if [[ "$e" > "$end" ]]; then e="$end"; fi
             python fetch_odds.py "$d" "$e" force
-            mkdir -p odds docs/data/odds
-            git add -A odds docs/data/odds
+            ds=""
+            x="$d"
+            while [[ ! "$x" > "$e" ]]; do
+              ds="$ds $x"
+              x=$(date -d "$x + 1 day" +%F)
+            done
+            python build_ev_report.py $ds
+            mkdir -p odds docs/data/odds docs/data/ev
+            git add -A odds docs/data/odds docs/data/ev
             git diff --cached --quiet || git commit -m "odds backfill $d-$e"
             git pull --rebase
             git push
             d=$(date -d "$e + 1 day" +%F)
           done
-          python build_site_odds.py
 
       - name: Force fetch
         if: github.event.inputs.mode == 'force'
@@ -85,13 +91,18 @@ jobs:
         if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'force' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2' && github.event.inputs.mode != 'backfill'
         run: python fetch_odds.py "$TODAY"
 
+      - name: Build EV report (today)
+        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2' && github.event.inputs.mode != 'backfill'
+        continue-on-error: true
+        run: python build_ev_report.py "$TODAY"
+
       - name: Commit and push
         if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2'
         run: |
-          mkdir -p odds docs/data/odds
+          mkdir -p odds docs/data/odds docs/data/ev
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -A odds docs/data/odds
+          git add -A odds docs/data/odds docs/data/ev
           git diff --cached --quiet || git commit -m "odds $TODAY"
           git pull --rebase
           git push
