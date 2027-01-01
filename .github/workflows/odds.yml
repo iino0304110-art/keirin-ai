@@ -1,33 +1,26 @@
 name: odds
 
 on:
-  schedule:
-    - cron: "*/5 23 * * *"
-    - cron: "*/5 0-14 * * *"
   workflow_dispatch:
     inputs:
-      mode:
-        description: "fetch(通常) / force(今日の全レース) / backfill(期間をまとめて取得) / explore / api / api2"
-        required: false
-        default: "fetch"
-      date:
-        description: "日付 YYYY-MM-DD(空欄なら今日。backfillでは開始日)"
-        required: false
-      end_date:
-        description: "backfillの終了日 YYYY-MM-DD(空欄なら開始日のみ)"
-        required: false
+      start:
+        description: "開始日 YYYY-MM-DD"
+        required: true
+      end:
+        description: "終了日 YYYY-MM-DD"
+        required: true
 
 permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.event.inputs.mode == 'backfill' && 'odds-backfill' || 'daily' }}
+  group: odds-backfill
   cancel-in-progress: false
 
 jobs:
-  run:
+  backfill:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
 
@@ -36,73 +29,24 @@ jobs:
           python-version: "3.11"
 
       - name: Install
-        run: pip install pandas lxml beautifulsoup4 html5lib
+        run: pip install pandas numpy scikit-learn requests beautifulsoup4 lxml
 
-      - name: Set date (JST)
-        run: |
-          D="${{ github.event.inputs.date }}"
-          if [ -z "$D" ]; then D=$(TZ=Asia/Tokyo date +%F); fi
-          echo "TODAY=$D" >> $GITHUB_ENV
-          echo "END=${{ github.event.inputs.end_date }}" >> $GITHUB_ENV
-
-      - name: Explore
-        if: github.event.inputs.mode == 'explore'
-        run: python explore_odds.py "$TODAY"
-
-      - name: Find API
-        if: github.event.inputs.mode == 'api'
-        run: python explore_api.py "$TODAY"
-
-      - name: Find API params
-        if: github.event.inputs.mode == 'api2'
-        run: python explore_api2.py "$TODAY"
-
-      - name: Backfill
-        if: github.event.inputs.mode == 'backfill'
+      - name: Backfill by week
+        env:
+          S: ${{ inputs.start }}
+          E: ${{ inputs.end }}
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          d="$TODAY"
-          end="${END:-$TODAY}"
-          while [[ ! "$d" > "$end" ]]; do
-            e=$(date -d "$d + 6 days" +%F)
-            if [[ "$e" > "$end" ]]; then e="$end"; fi
-            python fetch_odds.py "$d" "$e" force
-            ds=""
-            x="$d"
-            while [[ ! "$x" > "$e" ]]; do
-              ds="$ds $x"
-              x=$(date -d "$x + 1 day" +%F)
-            done
-            python build_ev_report.py $ds
-            mkdir -p odds docs/data/odds docs/data/ev
-            git add -A odds docs/data/odds docs/data/ev
-            git diff --cached --quiet || git commit -m "odds backfill $d-$e"
-            git pull --rebase
-            git push
-            d=$(date -d "$e + 1 day" +%F)
+          CUR="$S"
+          while [[ ! "$CUR" > "$E" ]]; do
+            WEND=$(date -d "$CUR +6 day" +%F)
+            if [[ "$WEND" > "$E" ]]; then WEND="$E"; fi
+            python fetch_odds.py "$CUR" "$WEND" || true
+            python build_site_odds.py || true
+            python build_ev_report.py || true
+            git add odds docs
+            git diff --cached --quiet || git commit -m "odds backfill $CUR..$WEND"
+            git pull --rebase --autostash && git push || true
+            CUR=$(date -d "$WEND +1 day" +%F)
           done
-
-      - name: Force fetch
-        if: github.event.inputs.mode == 'force'
-        run: python fetch_odds.py "$TODAY" force
-
-      - name: Fetch odds
-        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'force' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2' && github.event.inputs.mode != 'backfill'
-        run: python fetch_odds.py "$TODAY"
-
-      - name: Build EV report (today)
-        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2' && github.event.inputs.mode != 'backfill'
-        continue-on-error: true
-        run: python build_ev_report.py "$TODAY"
-
-      - name: Commit and push
-        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'api' && github.event.inputs.mode != 'api2'
-        run: |
-          mkdir -p odds docs/data/odds docs/data/ev
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add -A odds docs/data/odds docs/data/ev
-          git diff --cached --quiet || git commit -m "odds $TODAY"
-          git pull --rebase
-          git push
