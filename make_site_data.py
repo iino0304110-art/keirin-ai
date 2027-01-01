@@ -1,3 +1,4 @@
+import glob
 import heapq
 import json
 import os
@@ -8,10 +9,13 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.inspection import permutation_importance
+from sklearn.metrics import roc_auc_score
 
 from keirin_features import FULL4, LINE, df, norm, read_dir
 
-SITE_START = "2026-10-13"
+WF_START = "2026-04-01"
+SITE_START = WF_START
+MARKER = "docs/data/wf_done.json"
 ALPHA = 0.7
 CLOSE_MIN = 5
 HEAD_SOLO = True
@@ -105,19 +109,58 @@ for rec in pay.to_dict("records"):
     ex = rec.get("車単")
     pay_exa[key] = parse_pay(ex if isinstance(ex, str) else rec.get("2車単"), True)
 
-train = df[df["日付"] < SITE_START]
-ev = df[df["日付"] >= SITE_START].copy()
-m = HistGradientBoostingClassifier(
-    max_iter=600, learning_rate=0.04, max_leaf_nodes=31, min_samples_leaf=50,
-    l2_regularization=1.0, early_stopping=True, validation_fraction=0.1,
-    n_iter_no_change=25, random_state=0,
-)
-m.fit(train[FULL4], train["win"])
-ev["pw"] = m.predict_proba(ev[FULL4])[:, 1]
+
+def load_done():
+    try:
+        with open(MARKER, encoding="utf-8") as fp:
+            d = json.load(fp)
+        if d.get("start") == WF_START:
+            return set(d.get("done", []))
+    except Exception:
+        pass
+    return set()
+
+
+def new_model():
+    return HistGradientBoostingClassifier(
+        max_iter=600, learning_rate=0.04, max_leaf_nodes=31, min_samples_leaf=50,
+        l2_regularization=1.0, early_stopping=True, validation_fraction=0.1,
+        n_iter_no_change=25, random_state=0,
+    )
+
+
+months = sorted({d[:7] for d in df["日付"].unique() if d >= WF_START})
+last_month = months[-1] if months else ""
+done = load_done()
+parts = []
+imp = None
+for mo in months:
+    if mo in done and mo != last_month:
+        continue
+    ms = mo + "-01"
+    tr = df[(df["日付"] < ms) & (df["live"] == 0)]
+    part = df[df["日付"].str.startswith(mo)].copy()
+    if len(tr) < 5000 or tr["win"].nunique() < 2 or part.empty:
+        print("skip month", mo, "train rows", len(tr))
+        continue
+    m = new_model()
+    m.fit(tr[FULL4], tr["win"])
+    part["pw"] = m.predict_proba(part[FULL4])[:, 1]
+    parts.append(part)
+    played = part[part["live"] == 0]
+    auc_txt = ""
+    if len(played) > 0 and played["win"].nunique() > 1:
+        auc_txt = " AUC " + str(round(float(roc_auc_score(played["win"], played["pw"])), 4))
+    if len(played) >= 1000 and played["win"].nunique() > 1:
+        imp = (m, played)
+    if mo != last_month:
+        done.add(mo)
+    print("month", mo, "train rows", len(tr), "predicted rows", len(part), auc_txt, flush=True)
+ev = pd.concat(parts, ignore_index=True) if parts else df.iloc[0:0].assign(pw=0.0)
 
 os.makedirs("docs/data", exist_ok=True)
-base_ev = ev[ev["live"] == 0]
-if len(base_ev) > 1000 and base_ev["win"].nunique() > 1:
+if imp is not None:
+    m, base_ev = imp
     samp = base_ev.sample(min(15000, len(base_ev)), random_state=0)
     pi = permutation_importance(m, samp[FULL4], samp["win"], scoring="roc_auc", n_repeats=2, random_state=0)
     vals = np.clip(pi.importances_mean, 0, None)
@@ -323,17 +366,24 @@ for race, gg in ev.groupby("race", sort=False):
         "result": result,
     })
 
-index = []
 for d, races in sorted(by_date.items(), reverse=True):
     races.sort(key=lambda r: (r["place"], r["rno"]))
     with open(f"docs/data/{d}.json", "w", encoding="utf-8") as fp:
         json.dump({"date": d, "races": races}, fp, ensure_ascii=False, separators=(",", ":"))
-    done_r = [r for r in races if r["result"]]
-    index.append({"date": d, "n": len(races), "n_conf": sum(1 for r in races if r["cov_tan"] >= 0.39),
+
+index = []
+for fpath in sorted(glob.glob("docs/data/????-??-??.json"), reverse=True):
+    with open(fpath, encoding="utf-8") as fp:
+        obj = json.load(fp)
+    races = obj["races"]
+    done_r = [r for r in races if r.get("result")]
+    index.append({"date": obj["date"], "n": len(races),
+                  "n_conf": sum(1 for r in races if r["cov_tan"] >= 0.39),
                   "n_live": sum(1 for r in races if r["live"]),
                   "n_done": len(done_r),
                   "hit_tan": sum(1 for r in done_r if r["result"].get("hit_tan")),
                   "hit_fuku": sum(1 for r in done_r if r["result"].get("hit_fuku"))})
 with open("docs/data/index.json", "w", encoding="utf-8") as fp:
     json.dump(index, fp, ensure_ascii=False)
-print("dates", len(index), "races", sum(x["n"] for x in index))
+with open(MARKER, "w", encoding="utf-8") as fp:
+    json.dump({"start": WF_START, "done": sorted(done)}, fp)
