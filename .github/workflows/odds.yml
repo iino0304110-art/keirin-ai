@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "fetch(通常) / force(締切に関係なく全レース) / explore(表の形を調べる)"
+        description: "fetch(通常) / force(締切に関係なく全レース) / explore(表の形) / api(APIの場所を探す)"
         required: false
         default: "fetch"
       date:
@@ -45,16 +45,20 @@ jobs:
         if: github.event.inputs.mode == 'explore'
         run: python explore_odds.py "$TODAY"
 
+      - name: Find API
+        if: github.event.inputs.mode == 'api'
+        run: python explore_api.py "$TODAY"
+
       - name: Force fetch
         if: github.event.inputs.mode == 'force'
         run: python fetch_odds.py "$TODAY" force
 
       - name: Fetch odds
-        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'force'
+        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'force' && github.event.inputs.mode != 'api'
         run: python fetch_odds.py "$TODAY"
 
       - name: Commit and push
-        if: github.event.inputs.mode != 'explore'
+        if: github.event.inputs.mode != 'explore' && github.event.inputs.mode != 'api'
         run: |
           mkdir -p odds
           git config user.name "github-actions"
