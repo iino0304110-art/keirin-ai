@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>賭け方の検証</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:10px;background:#15171c;color:#e8e8e8;font-family:-apple-system,sans-serif;font-size:14px}
+h1{font-size:17px;margin:2px 0 8px}
+h3{font-size:14px;margin:0 0 4px}
+a{color:#6cd}
+select,input{font-size:14px;max-width:110px}
+.card{background:#1f2229;border-radius:14px;padding:12px;margin-top:10px}
+.ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin:6px 0}
+.ctl label{font-size:12px;color:#aab;display:flex;flex-direction:column;gap:3px}
+.cm{color:#9a9fb0;font-size:12px;line-height:1.6}
+table{border-collapse:collapse;width:100%;margin:6px 0}
+th,td{border-bottom:1px solid #333;padding:4px;text-align:right;font-size:12px}
+th:first-child,td:first-child{text-align:left}
+th{color:#99a;font-weight:normal}
+.pos{color:#7df08e}
+.neg{color:#f08a8a}
+canvas{width:100%;height:240px;background:#181a20;border-radius:8px}
+.sum{font-size:12px;color:#aab;margin:6px 0}
+</style>
+</head>
+<body>
+<h1>賭け方の検証</h1>
+<div><a href="index.html">← 予想ページ</a> ／ <a href="ev.html">期待値の検証</a></div>
+<div class="sum" id="st">読み込み中…</div>
+
+<div class="card">
+  <h3>条件</h3>
+  <div class="ctl">
+    <label>買い目<select id="type"></select></label>
+    <label>期間の開始<select id="from"></select></label>
+    <label>期待回収率(%以上)<input id="rr" type="number" step="5"></label>
+    <label>期間の終了<select id="to"></select></label>
+    <label>合成オッズ(倍以上)<input id="so" type="number" step="0.5"></label>
+    <label>リセット<select id="reset"><option value="0">しない(通算)</option><option value="1">毎日</option></select></label>
+  </div>
+  <h3 style="margin-top:10px">追い上げ</h3>
+  <div class="ctl">
+    <label>目標利益(円)<input id="T" type="number" step="500"></label>
+    <label>負けの取り戻し割合(%)<input id="rec" type="number" step="10"></label>
+    <label>1レースの上限(円・0で無し)<input id="cap" type="number" step="1000"></label>
+    <label>損切りライン(円・0で無し)<input id="stop" type="number" step="10000"></label>
+    <label>比べる固定額(円)<input id="flat" type="number" step="100"></label>
+  </div>
+  <div class="cm">賭け金=(目標利益+取り戻し割合×今の負け額)÷(合成オッズ−1)。当たると、そのレースは、目標利益+取り戻し分のプラスになります。負け額が損切りラインに達したら、追い上げを止めて、最初に戻します。買い目への配分は、オッズの逆数に比例し、100円単位です。確率は、モデルのままです。</div>
+</div>
+
+<div class="card">
+  <h3>成績の比較</h3>
+  <table id="cmp"></table>
+  <canvas id="cv"></canvas>
+  <div class="cm">青が追い上げ、黄が固定額の、累計収支です。回収率が100%未満の条件では、どちらも、右下がりになります。賭け方で、変わるのは、増え方・減り方の形です。</div>
+</div>
+
+<div class="card">
+  <h3>日別(追い上げ)</h3>
+  <table id="days"></table>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const TN = {f: "3連複5点", t: "3連単10点", e3: "2連単3点", e4: "2連単4点", e5: "2連単5点"};
+const DEF = {type: "f", rr: 100, so: 5, T: 5000, rec: 50, cap: 30000, stop: 100000, flat: 1000, reset: "0", from: "", to: ""};
+const CFG = JSON.parse(localStorage.getItem("cfg") || "null") || {};
+const saved = JSON.parse(localStorage.getItem("bankcfg") || "null");
+const P = Object.assign({}, DEF, saved || {});
+if (!saved && CFG.type && TN[CFG.type]) P.type = CFG.type;
+const DAYS = {};
+const yen = x => Math.round(x).toLocaleString() + "円";
+const sgn = x => (x >= 0 ? "+" : "") + Math.round(x).toLocaleString();
+
+async function jget(u) {
+  const r = await fetch(u + "?t=" + Date.now());
+  if (!r.ok) throw new Error(u + " " + r.status);
+  return r.json();
+}
+
+function legs(rec, t) {
+  if (t === "f") return {l: rec[3], h: rec[6], y: rec[9]};
+  if (t === "t") return {l: rec[4], h: rec[7], y: rec[10]};
+  const n = +t.slice(1);
+  const h = rec[8];
+  return {l: rec[5].slice(0, n), h: (h >= 0 && h < n) ? h : -1, y: rec[11], n: n};
+}
+
+function collect() {
+  const ds = Object.keys(DAYS).sort().filter(d => d >= P.from && d <= P.to);
+  const out = [];
+  ds.forEach(d => {
+    const recs = DAYS[d].slice().sort((a, b) => (a[2] || "").localeCompare(b[2] || "") || (a[1] - b[1]) || String(a[0]).localeCompare(String(b[0])));
+    recs.forEach(rec => {
+      const g = legs(rec, P.type);
+      if (!g.l.length || (g.n && g.l.length !== g.n)) return;
+      if (g.l.some(x => x[0] == null)) return;
+      if (g.h >= 0 && g.y == null) return;
+      const inv = g.l.reduce((a, x) => a + 1 / x[0], 0);
+      const syn = 1 / inv;
+      const hp = g.l.reduce((a, x) => a + x[1], 0);
+      const rr = hp * syn * 100;
+      if (rr < P.rr || syn < P.so) return;
+      out.push({d: d, odds: g.l.map(x => x[0]), syn: syn, hit: g.h, y: g.y});
+    });
+  });
+  return out;
+}
+
+function alloc(S, odds, hit, y) {
+  const inv = odds.reduce((a, o) => a + 1 / o, 0);
+  const units = Math.max(odds.length, Math.round(S / 100));
+  let stake = 0, pay = 0;
+  odds.forEach((o, i) => {
+    const u = Math.max(1, Math.round(units * (1 / o) / inv));
+    stake += u * 100;
+    if (i === hit) pay = u * y;
+  });
+  return [stake, pay];
+}
+
+function play(races, mode) {
+  const R = {n: 0, hits: 0, stake: 0, pay: 0, pnl: 0, maxStake: 0, maxStreak: 0, dd: 0, stops: 0, capped: 0, curve: [], days: {}};
+  let C = 0, total = 0, peak = 0, streak = 0, curDay = "";
+  races.forEach(r => {
+    if (P.reset === "1" && r.d !== curDay) C = 0;
+    curDay = r.d;
+    const n = r.odds.length;
+    let S, cap = false;
+    if (mode === "flat") {
+      S = P.flat;
+    } else {
+      const D = -Math.min(C, 0);
+      S = (P.T + P.rec / 100 * D) / Math.max(r.syn - 1, 0.1);
+      S = Math.max(S, 100 * n);
+      if (P.cap > 0 && S > P.cap) { S = Math.max(P.cap, 100 * n); cap = true; }
+    }
+    const [st, py] = alloc(S, r.odds, r.hit, r.y);
+    const pnl = py - st;
+    R.n++; R.stake += st; R.pay += py; R.pnl += pnl;
+    R.maxStake = Math.max(R.maxStake, st);
+    const hit = r.hit >= 0;
+    if (hit) { R.hits++; streak = 0; if (cap) R.capped++; } else { streak++; R.maxStreak = Math.max(R.maxStreak, streak); }
+    total += pnl; peak = Math.max(peak, total); R.dd = Math.max(R.dd, peak - total);
+    if (mode !== "flat") {
+      C += pnl;
+      if (C > 0) C = 0;
+      if (P.stop > 0 && -C >= P.stop) { C = 0; R.stops++; }
+    }
+    R.curve.push(total);
+    const dd = R.days[r.d] || (R.days[r.d] = {n: 0, hits: 0, stake: 0, pnl: 0, maxStake: 0});
+    dd.n++; dd.hits += hit ? 1 : 0; dd.stake += st; dd.pnl += pnl; dd.maxStake = Math.max(dd.maxStake, st);
+  });
+  return R;
+}
+
+function chart(a, b) {
+  const c = $("#cv"), dpr = window.devicePixelRatio || 1;
+  c.width = c.clientWidth * dpr; c.height = 240 * dpr;
+  const x = c.getContext("2d");
+  x.clearRect(0, 0, c.width, c.height);
+  const all = a.curve.concat(b.curve, [0]);
+  const mn = Math.min.apply(null, all), mx = Math.max.apply(null, all);
+  const n = Math.max(a.curve.length, 2);
+  const px = i => 8 * dpr + i / (n - 1) * (c.width - 16 * dpr);
+  const py = v => (c.height - 10 * dpr) - (v - mn) / ((mx - mn) || 1) * (c.height - 20 * dpr);
+  x.strokeStyle = "#555"; x.lineWidth = dpr; x.beginPath(); x.moveTo(0, py(0)); x.lineTo(c.width, py(0)); x.stroke();
+  [[a, "#6cd"], [b, "#e0b040"]].forEach(p => {
+    x.strokeStyle = p[1]; x.lineWidth = 1.5 * dpr; x.beginPath();
+    p[0].curve.forEach((v, i) => { if (i === 0) x.moveTo(px(i), py(v)); else x.lineTo(px(i), py(v)); });
+    x.stroke();
+  });
+}
+
+function render() {
+  P.type = $("#type").value; P.from = $("#from").value; P.to = $("#to").value; P.reset = $("#reset").value;
+  ["rr", "so", "T", "rec", "cap", "stop", "flat"].forEach(k => { P[k] = +$("#" + k).value || 0; });
+  localStorage.setItem("bankcfg", JSON.stringify(P));
+  const races = collect();
+  const A = play(races, "prog"), B = play(races, "flat");
+  const roi = R => R.stake ? (R.pay / R.stake * 100).toFixed(1) + "%" : "-";
+  const cl = v => v >= 0 ? "pos" : "neg";
+  const row = (name, f) => `<tr><td>${name}</td><td>${f(A)}</td><td>${f(B)}</td></tr>`;
+  $("#cmp").innerHTML = `<tr><th></th><th>追い上げ</th><th>固定${P.flat}円</th></tr>` +
+    row("賭けたレース", R => R.n) +
+    row("的中(率)", R => `${R.hits}(${R.n ? (R.hits / R.n * 100).toFixed(1) : "-"}%)`) +
+    row("投資合計", R => yen(R.stake)) +
+    row("払戻合計", R => yen(R.pay)) +
+    row("収支", R => `<b class="${cl(R.pnl)}">${sgn(R.pnl)}円</b>`) +
+    row("回収率", R => `<b class="${R.pay >= R.stake ? "pos" : "neg"}">${roi(R)}</b>`) +
+    row("最大賭け金(1レース)", R => yen(R.maxStake)) +
+    row("最大連敗", R => R.maxStreak + "回") +
+    row("最大の落ち込み", R => yen(R.dd)) +
+    row("損切り回数", R => R.stops) +
+    row("上限で目標に届かない的中", R => R.capped);
+  chart(A, B);
+  const ds = Object.keys(A.days).sort();
+  let cum = 0;
+  const list = ds.map(d => {
+    const v = A.days[d];
+    cum += v.pnl;
+    return `<tr><td>${d}</td><td>${v.n}</td><td>${v.hits}</td><td>${yen(v.stake)}</td><td class="${cl(v.pnl)}">${sgn(v.pnl)}</td><td class="${cl(cum)}">${sgn(cum)}</td><td>${yen(v.maxStake)}</td></tr>`;
+  });
+  $("#days").innerHTML = `<tr><th>日付</th><th>レース</th><th>的中</th><th>投資</th><th>収支</th><th>累計</th><th>最大賭け金</th></tr>` + list.reverse().join("");
+}
+
+async function init() {
+  $("#type").innerHTML = Object.keys(TN).map(t => `<option value="${t}">${TN[t]}</option>`).join("");
+  const idx = await jget("data/bank/index.json");
+  let p = 0, done = 0;
+  async function worker() {
+    while (p < idx.length) {
+      const d = idx[p++];
+      try { DAYS[d] = (await jget("data/bank/" + d + ".json")).r; } catch (e) {}
+      done++;
+      if (done % 10 === 0 || done === idx.length) $("#st").textContent = `読み込み ${done}/${idx.length}`;
+    }
+  }
+  await Promise.all(Array.from({length: 8}, worker));
+  const ds = Object.keys(DAYS).sort();
+  if (!ds.length) { $("#st").textContent = "データがありません。Actionsの ev を実行してください"; return; }
+  const opts = ds.map(d => `<option value="${d}">${d}</option>`).join("");
+  $("#from").innerHTML = opts; $("#to").innerHTML = opts;
+  $("#type").value = P.type;
+  $("#from").value = ds.includes(P.from) ? P.from : ds[0];
+  $("#to").value = ds.includes(P.to) ? P.to : ds[ds.length - 1];
+  $("#reset").value = P.reset;
+  ["rr", "so", "T", "rec", "cap", "stop", "flat"].forEach(k => { $("#" + k).value = P[k]; });
+  $("#st").textContent = `対象: ${ds.length}日(${ds[0]}〜${ds[ds.length - 1]})`;
+  ["type", "from", "to", "reset", "rr", "so", "T", "rec", "cap", "stop", "flat"].forEach(k => $("#" + k).addEventListener("change", render));
+  render();
+}
+init().catch(e => { $("#st").textContent = "読み込みエラー: " + e.message; });
+</script>
+</body>
+</html>
