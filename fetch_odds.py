@@ -158,7 +158,7 @@ def saved_keys(date_s):
         return set()
 
 
-def run_day(date_s, force, today, deadline):
+def run_day(date_s, force, today, deadline, refresh=False):
     now = datetime.now(JST)
     nowm = now.hour * 60 + now.minute
     past = date_s != today
@@ -170,7 +170,7 @@ def run_day(date_s, force, today, deadline):
             return saved, True
         v, rno = int(r["place"]), int(r["rno"])
         if past:
-            if (v, rno) in have:
+            if (v, rno) in have and not refresh:
                 continue
         else:
             cm = minutes(r.get("close"))
@@ -201,6 +201,7 @@ def run_day(date_s, force, today, deadline):
 if __name__ == "__main__":
     args = sys.argv[1:]
     force = "force" in args
+    refresh = "refresh" in args
     dates = [a for a in args if re.match(r"^\d{4}-\d{2}-\d{2}$", a)]
     today = datetime.now(JST).date().isoformat()
     start = datetime.fromisoformat(dates[0]).date() if dates else datetime.now(JST).date()
@@ -209,7 +210,7 @@ if __name__ == "__main__":
     total = 0
     d = start
     while d <= end:
-        n, stop = run_day(d.isoformat(), force, today, deadline)
+        n, stop = run_day(d.isoformat(), force, today, deadline, refresh)
         total += n
         if stop:
             break
