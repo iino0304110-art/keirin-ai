@@ -37,7 +37,7 @@ td.lo{opacity:.5}
 </head>
 <body>
 <h1>期待値の検証</h1>
-<div><a href="index.html">← 予想ページ</a> ／ <a href="verify.html">検証・設定ページ</a></div>
+<div><a href="index.html">← 予想ページ</a> ／ <a href="verify.html">検証・設定ページ</a> ／ <a href="bank.html">賭け方の検証</a></div>
 <div class="ctl">
   <label>買い目 <select id="type"></select></label>
   <label>点数 <select id="n"></select></label>
@@ -56,8 +56,14 @@ td.lo{opacity:.5}
 
 <div class="card">
   <h3 style="margin-top:0">勝負レースの条件ごとの回収率</h3>
-  <div class="cm">勝負レース(期待回収率+合成オッズ)の条件を変えたときの、過去の回収率です。縦が期待回収率(%以上)、横が合成オッズ(倍以上)。この券種の買い目すべてを買った場合で、上の「買い目」「確率」「期間」に従います。各マスの下の数字は、条件に合ったレース数です。30レース未満は薄く表示します。</div>
-  <div class="ctl"><label>配分 <select id="alloc"><option value="0">100円ずつ</option><option value="1">払戻をそろえる</option></select></label></div>
+  <div class="cm">勝負レース(期待回収率+合成オッズ)の条件を変えたときの、過去の成績です。縦が期待回収率(%以上)、横が合成オッズ(倍以上)。各マスは、上から、回収率、的中率(1点でも当たったレースの割合)、レース数です。30レース未満は薄く表示します。期間は、上の「期間」に従います。確率は、モデルのままです。</div>
+  <div class="ctl">
+    <label>券種 <select id="gt"><option value="f">3連複</option><option value="t">3連単</option><option value="e">2連単</option></select></label>
+    <label>点数 <select id="gn"></select></label>
+    <label>期待値 <input id="gev" type="number" step="0.05" min="0" style="width:70px"> 以下を切る</label>
+    <label>配分 <select id="alloc"><option value="0">100円ずつ</option><option value="1">払戻をそろえる</option></select></label>
+  </div>
+  <div class="cm">期待値(確率×オッズ)が入力値以下の買い目を外し、残った中から、モデルの順位が高い順に、点数まで買います。0なら、カットなしです。</div>
   <table id="grid" class="gr"></table>
 </div>
 
@@ -103,11 +109,12 @@ const CAPN = ["制限なし", "50倍以下", "20倍以下"];
 const BANDN = ["〜5倍", "5〜10倍", "10〜20倍", "20〜50倍", "50〜100倍", "100〜300倍", "300倍〜"];
 const RRS = [0, 70, 80, 90, 100, 110, 120, 150];
 const SOS = [0, 3, 5, 7, 10, 15, 20];
+const GMAX = {f: 5, t: 10, e: 5};
+const GDEF = {f: 5, t: 10, e: 3};
 const DAYS = {};
 const KAYS = {};
 const BD = {};
-const GR = {};
-const GK = {};
+const BANK = {};
 let CAL = null;
 let SEL = 3;
 const CFG = JSON.parse(localStorage.getItem("cfg") || "null") || {};
@@ -134,23 +141,61 @@ function sumRange(S, t, ci, i, j, from, to) {
 const yen = x => Number(x).toLocaleString() + "円";
 const roiTxt = (stake, pay) => stake ? (pay / stake * 100).toFixed(0) + "%" : "-";
 
-function renderGrid(t, pm, from, to, al) {
-  const G = pm ? GK : GR;
-  const ds = Object.keys(G).filter(d => d >= from && d <= to);
+function fillGn(def) {
+  const gt = $("#gt").value;
+  const mx = GMAX[gt];
+  $("#gn").innerHTML = Array.from({length: mx}, (_, i) => `<option value="${i + 1}">${i + 1}点</option>`).join("");
+  $("#gn").value = (def && def >= 1 && def <= mx) ? def : GDEF[gt];
+}
+
+function renderGrid(from, to) {
+  const gt = $("#gt").value, gn = +$("#gn").value, gev = +$("#gev").value || 0, al = +$("#alloc").value;
+  const days = Object.keys(BANK).filter(d => d >= from && d <= to);
+  if (!days.length) {
+    $("#grid").innerHTML = `<tr><td>データがありません。Actionsの ev を実行してください</td></tr>`;
+    return;
+  }
+  const cells = RRS.map(() => SOS.map(() => [0, 0, 0, 0, 0]));
+  days.forEach(d => {
+    BANK[d].forEach(rec => {
+      let l, h, y;
+      if (gt === "f") { l = rec[3]; h = rec[6]; y = rec[9]; }
+      else if (gt === "t") { l = rec[4]; h = rec[7]; y = rec[10]; }
+      else { l = rec[5]; h = rec[8]; y = rec[11]; }
+      if (!l.length || l.some(x => x[0] == null)) return;
+      const sel = [];
+      for (let i = 0; i < l.length && sel.length < gn; i++) {
+        if (l[i][0] * l[i][1] > gev) sel.push(i);
+      }
+      if (!sel.length) return;
+      const hit = sel.indexOf(h) >= 0;
+      if (hit && y == null) return;
+      let inv = 0, hp = 0;
+      sel.forEach(i => { inv += 1 / l[i][0]; hp += l[i][1]; });
+      const syn = 1 / inv, rr = hp * syn * 100;
+      const stake = sel.length * 100;
+      const pay = hit ? y : 0;
+      const payw = hit ? 1000 * (1 / l[h][0]) / inv / 100 * y : 0;
+      RRS.forEach((rt, ri) => {
+        if (rr < rt) return;
+        SOS.forEach((st, si) => {
+          if (syn < st) return;
+          const c = cells[ri][si];
+          c[0]++; c[1] += hit ? 1 : 0; c[2] += stake; c[3] += pay; c[4] += payw;
+        });
+      });
+    });
+  });
   let html = `<tr><th>期待回収率</th>` + SOS.map(s => `<th>${s === 0 ? "制限なし" : s + "倍〜"}</th>`).join("") + `</tr>`;
   RRS.forEach((rt, ri) => {
     let tds = "";
     SOS.forEach((st, si) => {
-      const a = [0, 0, 0, 0, 0];
-      ds.forEach(d => {
-        const c = G[d][t][ri][si];
-        for (let k = 0; k < 5; k++) a[k] += c[k];
-      });
+      const a = cells[ri][si];
       const n = a[0];
       if (!n) { tds += `<td class="lo">-</td>`; return; }
       const roi = al ? a[4] / (n * 1000) : (a[2] ? a[3] / a[2] : 0);
       const cls = (roi >= 1 ? "gp" : "gm") + (n < 30 ? " lo" : "");
-      tds += `<td class="${cls}">${(roi * 100).toFixed(0)}%<br><span class="cm">${n}R</span></td>`;
+      tds += `<td class="${cls}">${(roi * 100).toFixed(0)}%<br><span class="cm">的${(a[1] / n * 100).toFixed(1)}%<br>${n}R</span></td>`;
     });
     html += `<tr><td>${rt === 0 ? "制限なし" : rt + "%〜"}</td>${tds}</tr>`;
   });
@@ -189,14 +234,14 @@ function renderCal(t) {
 }
 
 function render() {
-  const t = $("#type").value, ci = +$("#cap").value, j = +$("#n").value, pm = +$("#prob").value, al = +$("#alloc").value;
+  const t = $("#type").value, ci = +$("#cap").value, j = +$("#n").value, pm = +$("#prob").value;
   const from = $("#from").value, to = $("#to").value;
   const S = pm ? KAYS : DAYS;
-  localStorage.setItem("evview", JSON.stringify({type: t, cap: ci, n: j, prob: pm, alloc: al, from: from, to: to}));
+  localStorage.setItem("evview", JSON.stringify({type: t, cap: ci, n: j, prob: pm, alloc: +$("#alloc").value, gt: $("#gt").value, gn: +$("#gn").value, gev: +$("#gev").value || 0, from: from, to: to}));
   $("#warn").textContent = (pm && CAL && from <= CAL.fit_end)
     ? `「モデル+オッズ」の確率は ${CAL.fit_start}〜${CAL.fit_end} のデータで作っています。この期間を含む回収率は、実際よりよく見えます。「検証期間のみ」を押すと、それより後だけを表示します。`
     : "";
-  renderGrid(t, pm, from, to, al);
+  renderGrid(from, to);
   let rows = "";
   THS.forEach((th, i) => {
     const a = sumRange(S, t, ci, i, j, from, to);
@@ -233,13 +278,23 @@ async function loadAll(idx) {
       const d = ds[p++];
       try {
         const o = JSON.parse(await jget("data/ev/" + d + ".json"));
-        if (o.b && o.k) {
-          DAYS[d] = o.c; KAYS[d] = o.k; BD[d] = o.b;
-          if (o.g && o.h) { GR[d] = o.g; GK[d] = o.h; }
-        }
+        if (o.b && o.k) { DAYS[d] = o.c; KAYS[d] = o.k; BD[d] = o.b; }
       } catch (e) {}
       done++;
       if (done % 10 === 0 || done === ds.length) $("#st").textContent = `読み込み ${done}/${ds.length}`;
+    }
+  }
+  await Promise.all(Array.from({length: 8}, worker));
+}
+
+async function loadBank() {
+  let idx = [];
+  try { idx = JSON.parse(await jget("data/bank/index.json")); } catch (e) { return; }
+  let p = 0;
+  async function worker() {
+    while (p < idx.length) {
+      const d = idx[p++];
+      try { BANK[d] = JSON.parse(await jget("data/bank/" + d + ".json")).r; } catch (e) {}
     }
   }
   await Promise.all(Array.from({length: 8}, worker));
@@ -255,9 +310,14 @@ async function init() {
   if (lsv.cap != null && CAPN[lsv.cap]) $("#cap").value = lsv.cap;
   if (lsv.prob != null) $("#prob").value = lsv.prob;
   if (lsv.alloc != null) $("#alloc").value = lsv.alloc;
+  if (lsv.gt && GMAX[lsv.gt]) $("#gt").value = lsv.gt;
+  fillGn(lsv.gn);
+  $("#gev").value = lsv.gev != null ? lsv.gev : 0;
   try { CAL = JSON.parse(await jget("data/ev_cal.json")); } catch (e) { CAL = null; }
   const idx = JSON.parse(await jget("data/index.json"));
   await loadAll(idx);
+  $("#st").textContent = "買い目データを読み込み中…";
+  await loadBank();
   const ds = dates();
   if (!ds.length) { $("#st").textContent = "集計が新しい形式になっていません。Actionsの odds を実行してください"; return; }
   const opts = ds.map(d => `<option value="${d}">${d}</option>`).join("");
@@ -266,7 +326,8 @@ async function init() {
   $("#from").value = (lsv.from && ds.includes(lsv.from)) ? lsv.from : ds[0];
   $("#to").value = (lsv.to && ds.includes(lsv.to)) ? lsv.to : ds[ds.length - 1];
   $("#st").textContent = `オッズのある日: ${ds.length}日(${ds[0]}〜${ds[ds.length - 1]})`;
-  ["type", "n", "cap", "prob", "alloc", "from", "to"].forEach(id => $("#" + id).addEventListener("change", render));
+  ["type", "n", "cap", "prob", "alloc", "from", "to", "gn", "gev"].forEach(id => $("#" + id).addEventListener("change", render));
+  $("#gt").addEventListener("change", () => { fillGn(0); render(); });
   $("#btnTest").addEventListener("click", () => {
     if (!CAL) return;
     const after = ds.filter(d => d > CAL.fit_end);
