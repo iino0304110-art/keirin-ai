@@ -22,6 +22,11 @@ th{color:#99a;font-weight:normal}
 tr.sel td{background:#1d3340}
 tr.pos td.roi{color:#7df08e;font-weight:bold}
 tr.neg td.roi{color:#f08a8a}
+table.gr td{font-size:11px;padding:3px 2px;line-height:1.3}
+table.gr th{font-size:10px;padding:3px 2px}
+td.gp{color:#7df08e;font-weight:bold}
+td.gm{color:#f08a8a}
+td.lo{opacity:.5}
 .cm{color:#9a9fb0;font-size:12px;line-height:1.6}
 .card{background:#1f2229;border-radius:14px;padding:12px;margin-top:10px}
 .big{font-size:15px;line-height:1.7}
@@ -48,6 +53,13 @@ tr.neg td.roi{color:#f08a8a}
 </div>
 <div class="sum" id="st">読み込み中…</div>
 <div class="warn" id="warn"></div>
+
+<div class="card">
+  <h3 style="margin-top:0">勝負レースの条件ごとの回収率</h3>
+  <div class="cm">勝負レース(期待回収率+合成オッズ)の条件を変えたときの、過去の回収率です。縦が期待回収率(%以上)、横が合成オッズ(倍以上)。この券種の買い目すべてを買った場合で、上の「買い目」「確率」「期間」に従います。各マスの下の数字は、条件に合ったレース数です。30レース未満は薄く表示します。</div>
+  <div class="ctl"><label>配分 <select id="alloc"><option value="0">100円ずつ</option><option value="1">払戻をそろえる</option></select></label></div>
+  <table id="grid" class="gr"></table>
+</div>
 
 <div class="card">
   <h3 style="margin-top:0">期待値の基準ごとの回収率</h3>
@@ -77,7 +89,8 @@ tr.neg td.roi{color:#f08a8a}
 <div class="note">
 期待値=確率×オッズ。オッズは、過去の日は確定値、今日は締切の少し前の値です。「全買い」は、基準なしで、すべての買い目を買った場合で、比べる基準になります。<br>
 「何点以上」は、基準を超えた買い目が、そのレースに、何点以上あるときだけ買う条件です。「オッズ」は、上限を超える買い目を、先に外してから、基準を当てます。<br>
-「モデル+オッズ」の確率は、作成期間のデータで作っています。その期間を含む結果は、実際よりよく見えます。作成期間より後だけを見て、判断してください。的中したレースが少ないうちは、回収率が、大きくぶれます。分析・シミュレーション用で、今後を保証しません。
+期待回収率=買い目の的中確率の合計×合成オッズ。合成オッズ=1÷(各買い目のオッズの逆数の合計)です。<br>
+「モデル+オッズ」の確率は、作成期間のデータで作っています。その期間を含む結果は、実際よりよく見えます。作成期間より後だけを見て、判断してください。的中したレースが少ないうちは、回収率が、大きくぶれます。条件を、結果を見てから選ぶと、実際より、よく見えます。分析・シミュレーション用で、今後を保証しません。
 </div>
 
 <script>
@@ -88,9 +101,13 @@ const THS = [0, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0];
 const NS = [1, 2, 3];
 const CAPN = ["制限なし", "50倍以下", "20倍以下"];
 const BANDN = ["〜5倍", "5〜10倍", "10〜20倍", "20〜50倍", "50〜100倍", "100〜300倍", "300倍〜"];
+const RRS = [0, 70, 80, 90, 100, 110, 120, 150];
+const SOS = [0, 3, 5, 7, 10, 15, 20];
 const DAYS = {};
 const KAYS = {};
 const BD = {};
+const GR = {};
+const GK = {};
 let CAL = null;
 let SEL = 3;
 const CFG = JSON.parse(localStorage.getItem("cfg") || "null") || {};
@@ -116,6 +133,29 @@ function sumRange(S, t, ci, i, j, from, to) {
 
 const yen = x => Number(x).toLocaleString() + "円";
 const roiTxt = (stake, pay) => stake ? (pay / stake * 100).toFixed(0) + "%" : "-";
+
+function renderGrid(t, pm, from, to, al) {
+  const G = pm ? GK : GR;
+  const ds = Object.keys(G).filter(d => d >= from && d <= to);
+  let html = `<tr><th>期待回収率</th>` + SOS.map(s => `<th>${s === 0 ? "制限なし" : s + "倍〜"}</th>`).join("") + `</tr>`;
+  RRS.forEach((rt, ri) => {
+    let tds = "";
+    SOS.forEach((st, si) => {
+      const a = [0, 0, 0, 0, 0];
+      ds.forEach(d => {
+        const c = G[d][t][ri][si];
+        for (let k = 0; k < 5; k++) a[k] += c[k];
+      });
+      const n = a[0];
+      if (!n) { tds += `<td class="lo">-</td>`; return; }
+      const roi = al ? a[4] / (n * 1000) : (a[2] ? a[3] / a[2] : 0);
+      const cls = (roi >= 1 ? "gp" : "gm") + (n < 30 ? " lo" : "");
+      tds += `<td class="${cls}">${(roi * 100).toFixed(0)}%<br><span class="cm">${n}R</span></td>`;
+    });
+    html += `<tr><td>${rt === 0 ? "制限なし" : rt + "%〜"}</td>${tds}</tr>`;
+  });
+  $("#grid").innerHTML = html;
+}
 
 function renderBands(t, from, to) {
   const s = BANDN.map(() => [0, 0, 0, 0, 0]);
@@ -149,13 +189,14 @@ function renderCal(t) {
 }
 
 function render() {
-  const t = $("#type").value, ci = +$("#cap").value, j = +$("#n").value, pm = +$("#prob").value;
+  const t = $("#type").value, ci = +$("#cap").value, j = +$("#n").value, pm = +$("#prob").value, al = +$("#alloc").value;
   const from = $("#from").value, to = $("#to").value;
   const S = pm ? KAYS : DAYS;
-  localStorage.setItem("evview", JSON.stringify({type: t, cap: ci, n: j, prob: pm, from: from, to: to}));
+  localStorage.setItem("evview", JSON.stringify({type: t, cap: ci, n: j, prob: pm, alloc: al, from: from, to: to}));
   $("#warn").textContent = (pm && CAL && from <= CAL.fit_end)
     ? `「モデル+オッズ」の確率は ${CAL.fit_start}〜${CAL.fit_end} のデータで作っています。この期間を含む回収率は、実際よりよく見えます。「検証期間のみ」を押すと、それより後だけを表示します。`
     : "";
+  renderGrid(t, pm, from, to, al);
   let rows = "";
   THS.forEach((th, i) => {
     const a = sumRange(S, t, ci, i, j, from, to);
@@ -192,7 +233,10 @@ async function loadAll(idx) {
       const d = ds[p++];
       try {
         const o = JSON.parse(await jget("data/ev/" + d + ".json"));
-        if (o.b && o.k) { DAYS[d] = o.c; KAYS[d] = o.k; BD[d] = o.b; }
+        if (o.b && o.k) {
+          DAYS[d] = o.c; KAYS[d] = o.k; BD[d] = o.b;
+          if (o.g && o.h) { GR[d] = o.g; GK[d] = o.h; }
+        }
       } catch (e) {}
       done++;
       if (done % 10 === 0 || done === ds.length) $("#st").textContent = `読み込み ${done}/${ds.length}`;
@@ -210,6 +254,7 @@ async function init() {
   if (lsv.n != null) $("#n").value = lsv.n;
   if (lsv.cap != null && CAPN[lsv.cap]) $("#cap").value = lsv.cap;
   if (lsv.prob != null) $("#prob").value = lsv.prob;
+  if (lsv.alloc != null) $("#alloc").value = lsv.alloc;
   try { CAL = JSON.parse(await jget("data/ev_cal.json")); } catch (e) { CAL = null; }
   const idx = JSON.parse(await jget("data/index.json"));
   await loadAll(idx);
@@ -221,7 +266,7 @@ async function init() {
   $("#from").value = (lsv.from && ds.includes(lsv.from)) ? lsv.from : ds[0];
   $("#to").value = (lsv.to && ds.includes(lsv.to)) ? lsv.to : ds[ds.length - 1];
   $("#st").textContent = `オッズのある日: ${ds.length}日(${ds[0]}〜${ds[ds.length - 1]})`;
-  ["type", "n", "cap", "prob", "from", "to"].forEach(id => $("#" + id).addEventListener("change", render));
+  ["type", "n", "cap", "prob", "alloc", "from", "to"].forEach(id => $("#" + id).addEventListener("change", render));
   $("#btnTest").addEventListener("click", () => {
     if (!CAL) return;
     const after = ds.filter(d => d > CAL.fit_end);
