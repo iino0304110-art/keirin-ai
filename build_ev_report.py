@@ -316,3 +316,8 @@ def main(dates):
 
 if __name__ == "__main__":
     main(sys.argv[1:])
+    try:
+        import build_bank_data
+        build_bank_data.main(sys.argv[1:])
+    except Exception as ex:
+        print("bank data error", ex)
