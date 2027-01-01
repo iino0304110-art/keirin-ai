@@ -22,7 +22,7 @@ th{color:#99a;font-weight:normal}
 tr.sel td{background:#1d3340}
 tr.pos td.roi{color:#7df08e;font-weight:bold}
 tr.neg td.roi{color:#f08a8a}
-.cm{color:#9a9fb0;font-size:12px}
+.cm{color:#9a9fb0;font-size:12px;line-height:1.6}
 .card{background:#1f2229;border-radius:14px;padding:12px;margin-top:10px}
 .big{font-size:15px;line-height:1.7}
 .note{font-size:12px;color:#99a;margin-top:10px;line-height:1.6}
@@ -39,7 +39,7 @@ tr.neg td.roi{color:#f08a8a}
   <label>オッズ <select id="cap"></select></label>
 </div>
 <div class="ctl">
-  <label>確率 <select id="prob"><option value="0">モデルのまま</option><option value="1">補正後</option></select></label>
+  <label>確率 <select id="prob"><option value="0">モデルのまま</option><option value="1">モデル+オッズ</option></select></label>
   <button id="btnTest">検証期間のみ</button>
 </div>
 <div class="ctl">
@@ -62,16 +62,22 @@ tr.neg td.roi{color:#f08a8a}
 </div>
 
 <div class="card">
-  <h3 style="margin-top:0">オッズ帯ごとの回収率</h3>
-  <div class="cm">期待値に関係なく、この券種の買い目を、すべて、100円ずつ買った場合を、オッズ帯で分けています。「実際/予想」は、実際の的中回数を、予想した的中回数で割った値です。1に近いほど、確率が合っています。「補正」は、補正後の確率での値です。</div>
-  <table id="bands"></table>
+  <h3 style="margin-top:0">モデルは、オッズに、情報を足しているか</h3>
+  <div class="cm">検証期間の買い目について、的中の予想の外れ具合を、比べています(小さいほど、よい予想です)。「オッズのみ」より「両方」が、小さければ、モデルは、市場が持っていない情報を、持っています。</div>
+  <table id="tst"></table>
   <div class="cm" id="calnote"></div>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">オッズ帯ごとの回収率</h3>
+  <div class="cm">期待値に関係なく、この券種の買い目を、すべて、100円ずつ買った場合を、オッズ帯で分けています。「実際/予想」は、実際の的中回数を、予想した的中回数で割った値です。1に近いほど、確率が合っています。「補正」は、モデル+オッズの確率での値です。</div>
+  <table id="bands"></table>
 </div>
 
 <div class="note">
 期待値=確率×オッズ。オッズは、過去の日は確定値、今日は締切の少し前の値です。「全買い」は、基準なしで、すべての買い目を買った場合で、比べる基準になります。<br>
 「何点以上」は、基準を超えた買い目が、そのレースに、何点以上あるときだけ買う条件です。「オッズ」は、上限を超える買い目を、先に外してから、基準を当てます。<br>
-「補正後」の確率は、作成期間のデータで作っています。その期間を含む結果は、実際よりよく見えます。作成期間より後だけを見て、判断してください。的中したレースが少ないうちは、回収率が、大きくぶれます。分析・シミュレーション用で、今後を保証しません。
+「モデル+オッズ」の確率は、作成期間のデータで作っています。その期間を含む結果は、実際よりよく見えます。作成期間より後だけを見て、判断してください。的中したレースが少ないうちは、回収率が、大きくぶれます。分析・シミュレーション用で、今後を保証しません。
 </div>
 
 <script>
@@ -128,13 +134,27 @@ function renderBands(t, from, to) {
   $("#bands").innerHTML = `<tr><th>オッズ</th><th>買い目</th><th>的中(率)</th><th>予想</th><th>補正</th><th>実際/予想</th><th>実際/補正</th><th>回収率</th></tr>` + rows;
 }
 
+function renderCal(t) {
+  if (!CAL || !CAL.test) { $("#tst").innerHTML = ""; $("#calnote").textContent = ""; return; }
+  let rows = "";
+  TYPES.forEach(x => {
+    const v = CAL.test[x];
+    if (!v) { rows += `<tr><td>${TNAME[x]}</td><td colspan="5">データなし</td></tr>`; return; }
+    const diff = v.odds - v.both;
+    rows += `<tr><td>${TNAME[x]}</td><td>${v.n}</td><td>${v.model.toFixed(4)}</td><td>${v.odds.toFixed(4)}</td><td>${v.both.toFixed(4)}</td><td class="${diff > 0 ? "pos" : "neg"}">${diff >= 0 ? "+" : ""}${diff.toFixed(4)}</td></tr>`;
+  });
+  $("#tst").innerHTML = `<tr><th>券種</th><th>買い目</th><th>モデルのみ</th><th>オッズのみ</th><th>両方</th><th>差</th></tr>` + rows;
+  const p = CAL.p && CAL.p[t];
+  $("#calnote").textContent = `作成期間: ${CAL.fit_start}〜${CAL.fit_end}。差=オッズのみ−両方(プラスなら、モデルが、情報を足しています)。${TNAME[t]}の係数: モデルの確率 ${p ? p[1] : "-"}、オッズ(対数) ${p ? p[2] : "-"}。`;
+}
+
 function render() {
   const t = $("#type").value, ci = +$("#cap").value, j = +$("#n").value, pm = +$("#prob").value;
   const from = $("#from").value, to = $("#to").value;
   const S = pm ? KAYS : DAYS;
   localStorage.setItem("evview", JSON.stringify({type: t, cap: ci, n: j, prob: pm, from: from, to: to}));
   $("#warn").textContent = (pm && CAL && from <= CAL.fit_end)
-    ? `補正後の確率は ${CAL.fit_end} までのデータで作っています。それ以前を含む回収率は、実際よりよく見えます。「検証期間のみ」を押すと、それより後だけを表示します。`
+    ? `「モデル+オッズ」の確率は ${CAL.fit_start}〜${CAL.fit_end} のデータで作っています。この期間を含む回収率は、実際よりよく見えます。「検証期間のみ」を押すと、それより後だけを表示します。`
     : "";
   let rows = "";
   THS.forEach((th, i) => {
@@ -146,7 +166,7 @@ function render() {
   $("#ths").innerHTML = `<tr><th>基準</th><th>レース</th><th>買い目</th><th>的中</th><th>的中率</th><th>回収率</th></tr>` + rows;
 
   const th = THS[SEL];
-  $("#dayttl").textContent = `日別(${SEL === 0 ? "全買い" : "期待値" + th.toFixed(1) + "以上"}・${TNAME[t]}・${NS[j]}点以上・オッズ${CAPN[ci]}・${pm ? "補正後" : "モデルのまま"})`;
+  $("#dayttl").textContent = `日別(${SEL === 0 ? "全買い" : "期待値" + th.toFixed(1) + "以上"}・${TNAME[t]}・${NS[j]}点以上・オッズ${CAPN[ci]}・${pm ? "モデル+オッズ" : "モデルのまま"})`;
   const tot = sumRange(S, t, ci, SEL, j, from, to);
   const st = tot[1] * 100;
   $("#daysum").innerHTML = tot[0] ? `${tot[0]}レース ${tot[1]}点 的中${tot[2]}レース<br>投資${yen(st)} → 払戻${yen(tot[3])} ／ 回収率 <b class="${tot[3] >= st ? "pos" : "neg"}">${roiTxt(st, tot[3])}</b> ／ 収支 <b class="${tot[3] >= st ? "pos" : "neg"}">${(tot[3] - st >= 0 ? "+" : "") + (tot[3] - st).toLocaleString()}円</b>` : "該当なし";
@@ -161,9 +181,7 @@ function render() {
   });
   $("#days").innerHTML = `<tr><th>日付</th><th>レース</th><th>買い目</th><th>的中</th><th>回収率</th><th>累計収支</th></tr>` + list.reverse().join("");
   renderBands(t, from, to);
-  if (CAL && CAL.p && CAL.p[t]) {
-    $("#calnote").textContent = `補正の作成期間: 〜${CAL.fit_end}(${TNAME[t]}: 買い目${CAL.n[t]}件、係数 a=${CAL.p[t][0]}, b=${CAL.p[t][1]})`;
-  }
+  renderCal(t);
 }
 
 async function loadAll(idx) {
