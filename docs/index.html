@@ -70,7 +70,7 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 </head>
 <body>
 <h1>競輪分析AI</h1>
-<div class="top"><select id="day"></select><span id="upd" class="cm"></span><a href="verify.html">検証・設定ページ →</a> <a href="ev.html">期待値の検証 →</a></div>
+<div class="top"><select id="day"></select><span id="upd" class="cm"></span><a href="betslip.html">投票用リスト →</a> <a href="verify.html">検証・設定ページ →</a> <a href="ev.html">期待値の検証 →</a></div>
 <div class="sum" id="sum"></div>
 
 <div class="sum" id="abcsum">A/B/C読み込み中…</div>
@@ -433,7 +433,7 @@ function renderABC() {
   if (!ABC || !ABC.frames) { sum.textContent = "A/B/Cデータがまだありません"; body.innerHTML = ""; return; }
   const target = ABC.target_yen || 10000;
   const gen = String(ABC.generated_at || "").replace("T", " ").slice(0, 16);
-  sum.textContent = `${ABC.date} A/B/C生成 ${gen} ／ オッズは生成時点の値で、締切までに変わります。`;
+  sum.innerHTML = `${esc(ABC.date)} A/B/C生成 ${esc(gen)} ／ オッズは生成時点の値で、締切までに変わります。 <a href="betslip.html?date=${esc(ABC.date)}">投票用リスト →</a>`;
   body.innerHTML = ["A", "B", "C"].map(k => abcFrame(k, ABC.frames[k] || [], target)).join("");
 }
 
