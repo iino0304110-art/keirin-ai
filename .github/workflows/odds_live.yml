@@ -55,6 +55,7 @@ jobs:
             if ! python fetch_odds.py "$DAY"; then
               echo "::warning::Odds fetch failed; retaining existing data"
             fi
+            python build_abc.py "$DAY" || echo "::warning::ABC build failed; retaining existing data"
             if (( T0 - LAST_PUSH >= 300 )); then
               python publish_live_odds.py "$DAY"
               LAST_PUSH=$T0
