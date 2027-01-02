@@ -28,6 +28,10 @@ button{font-size:13px;background:#20232a;color:#ddd;border:1px solid #555;border
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
 label.chk{display:flex;gap:6px;align-items:center;font-size:13px}
 input[type=checkbox]{width:20px;height:20px}
+h2.frameh{font-size:15px;margin:16px 0 2px;padding:6px 10px;border:2px solid #444;border-radius:10px}
+h2.frameh.a{border-color:#3fbf5a;color:#3fbf5a;background:#14201a}
+h2.frameh.b{border-color:#d8e03a;color:#d8e03a;background:#1a1c14}
+h2.frameh.c{border-color:#e08a3a;color:#e08a3a;background:#1c1814}
 </style>
 </head>
 <body>
@@ -147,15 +151,22 @@ function render() {
   if (!ABC || !ABC.frames) { sum.textContent = DATE + " のA/B/Cデータがまだありません"; list.innerHTML = ""; return; }
   const target = ABC.target_yen || 10000;
   const frames = ["A", "B", "C"].map(k => ({k, ...frameViews(k, ABC.frames[k] || [], target)}));
-  const all = frames.flatMap(f => f.views).sort((x, y) =>
-    (hm(x.e.close) ?? 9999) - (hm(y.e.close) ?? 9999) || x.k.localeCompare(y.k));
+  const all = frames.flatMap(f => f.views);
   const upcoming = all.filter(v => !v.skip && !v.ended && !v.e.result);
   const upStake = upcoming.reduce((a, v) => a + v.stake, 0);
   const gen = String(ABC.generated_at || "").replace("T", " ").slice(0, 16);
   sum.innerHTML = `${esc(ABC.date)} 生成 ${esc(gen)}<br>` +
     frames.map(f => `${f.k}枠 当日収支 ${signed(f.pnl)}${f.ended ? "（" + f.ended + "・終了）" : ""}`).join(" ／ ") +
     `<br>残り購入対象 ${upcoming.length}R・合計目安 ${yen(upStake)}`;
-  list.innerHTML = all.map(card).join("") || '<div class="cm">該当レースなし</div>';
+  const byClose = (x, y) => (hm(x.e.close) ?? 9999) - (hm(y.e.close) ?? 9999) || (x.e.place || 0) - (y.e.place || 0) || x.e.rno - y.e.rno;
+  list.innerHTML = frames.map(f => {
+    const up = f.views.filter(v => !v.e.result).sort(byClose);
+    const done = f.views.filter(v => v.e.result).sort(byClose);
+    const skipN = f.views.filter(v => v.skip).length;
+    const head = `<h2 class="frameh ${f.k.toLowerCase()}">${f.k}枠 ${f.views.length}R${f.k === "C" && skipN ? `(見送り${skipN}R)` : ""}　当日収支 ${signed(f.pnl)}${f.ended ? "（" + f.ended + "・終了）" : ""}</h2>`;
+    const body = [...up, ...done].map(card).join("") || '<div class="cm">該当レースなし</div>';
+    return head + body;
+  }).join("");
 }
 
 async function load() {
