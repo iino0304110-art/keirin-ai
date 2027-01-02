@@ -62,6 +62,10 @@ jobs:
         continue-on-error: true
         run: python build_ev_report.py
 
+      - name: Build ABC picks
+        continue-on-error: true
+        run: python build_abc.py "$TODAY" "$YESTERDAY"
+
       - name: Commit and push
         run: |
           git config user.name "github-actions"
