@@ -56,6 +56,8 @@ select,button,input{font-size:14px}
 .tile .cd{color:#5cc8e6;font-size:11px;font-weight:bold}
 .tile .pk{font-size:11px;color:#cde;line-height:1.45;word-break:break-word}
 .tile .stake{font-size:12px;font-weight:bold;margin-top:2px}
+.tile .orig{font-size:11px;color:#9a9fb0;text-decoration:line-through;line-height:1.45;margin-top:2px}
+.tile.removed{opacity:.55;border-style:dashed}
 tr.evhi td{background:#1f3a24}
 td.ev{white-space:nowrap}
 .card{background:#1f2229;border-radius:14px;padding:12px;margin-top:8px}
@@ -366,13 +368,23 @@ function abcPay(k, e, stake) {
   return pay;
 }
 
+function abcOrigLine(k, e) {
+  if (!e.original || !(e.changed || e.removed)) return "";
+  const op = e.original.picks || [];
+  const txt = op.map(p => (p.c || []).join(k === "A" ? "=" : "-")).join(" / ");
+  return `<div class="orig">元：${esc(txt)} 合計${yen(e.original.stake_total || 0)}</div>`;
+}
+
 function abcTile(k, v, soon) {
   const e = v.e, picks = e.picks || [];
   const per = picks.length && v.stake ? Math.round(v.stake / picks.length) : 0;
   const pickLines = picks.map(p =>
     `${(p.c || []).join("-")} ${p.odds == null ? "-" : p.odds + "倍"}${p.ev != null ? " EV" + Number(p.ev).toFixed(2) : ""}`).join("<br>");
   let cls = "pre", st = "出走前";
-  if (v.skip) {
+  if (v.removed) {
+    cls = "removed";
+    st = "買い目が消えました";
+  } else if (v.skip) {
     cls = "skip";
     st = "見送り" + (e.result && e.result.order ? "<br>" + e.result.order.join("-") : "");
   } else if (v.ended) {
@@ -385,7 +397,8 @@ function abcTile(k, v, soon) {
   } else if (ABC.date === todayStr() && hm(e.start || e.close) != null && nowMin() >= hm(e.start || e.close)) {
     cls = "wait"; st = "結果待ち";
   }
-  const stakeText = v.skip ? "賭け金 0円"
+  const stakeText = v.removed ? "買わない"
+    : v.skip ? "賭け金 0円"
     : v.ended ? "賭け金 0円"
     : `${k === "B" && !e.result ? "賭け金目安" : "賭け金"} ${yen(v.stake)}${picks.length > 1 && per ? `<br><span class="cm">1点${yen(per)}</span>` : ""}`;
   const cdMin = (ABC.date === todayStr() && hm(e.close) != null) ? hm(e.close) - nowMin() : null;
@@ -398,7 +411,7 @@ ${soon ? `<div><span class="badge ${k.toLowerCase()}">${k}枠</span></div>` : ""
 <div class="cl">締切 ${esc(e.close || "--:--")}</div>${cd}
 <div class="cf">${typeName}</div>
 <div class="cf">${k === "C" && e.featured != null ? "注目 " + e.featured + "<br>" : ""}合成 ${e.syn == null ? "-" : Number(e.syn).toFixed(1) + "倍"}</div>
-<div class="pk">${pickLines || "買い目なし"}</div>
+<div class="pk">${v.removed ? "現在の買い目なし" : (pickLines || "買い目なし")}</div>${abcOrigLine(k, e)}
 <div class="stake">${stakeText}</div>
 <div class="st">${st}</div></div>`;
 }
@@ -408,6 +421,7 @@ function abcViews(k, races, target) {
     (hm(a.start || a.close) ?? 9999) - (hm(b.start || b.close) ?? 9999) || (a.place || 0) - (b.place || 0) || a.rno - b.rno);
   let pnl = 0, ended = "", n = 0, h = 0, stakeSum = 0, paySum = 0, skipN = 0, buyN = 0;
   const views = sorted.map(e => {
+    if (e.removed) return {k: k, e: e, removed: true, stake: 0, pay: 0};
     const skip = k === "C" && e.buy === false;
     if (skip) { skipN++; return {k: k, e: e, skip: true, stake: 0, pay: 0}; }
     buyN++;
@@ -446,7 +460,7 @@ function abcFrame(k, fv, target) {
 function abcSoonFrame(frameViews) {
   const isToday = ABC.date === todayStr();
   const upcoming = frameViews.flatMap(fv => fv.views)
-    .filter(v => !v.e.result && !v.ended)
+    .filter(v => !v.e.result && !v.ended && !v.removed)
     .filter(v => !isToday || hm(v.e.close) == null || hm(v.e.close) > nowMin())
     .sort((x, y) => (hm(x.e.close) ?? 9999) - (hm(y.e.close) ?? 9999) || x.k.localeCompare(y.k) || (x.e.place || 0) - (y.e.place || 0) || x.e.rno - y.e.rno);
   return `<div class="frame soon">
