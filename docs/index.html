@@ -49,6 +49,11 @@ select,button,input{font-size:14px}
 .tile.abcc{border-color:#e08a3a}
 .tile.abcc .vn{color:#e08a3a}
 .tile.skip{opacity:.62;border-style:dashed}
+.frame.soon{border-color:#2aa6c9;background:#14202a}
+.frame.soon h2{color:#5cc8e6}
+.badge{display:inline-block;font-weight:bold;border-radius:6px;padding:0 7px;color:#111;font-size:11px}
+.badge.a{background:#3fbf5a}.badge.b{background:#d8e03a}.badge.c{background:#e08a3a}
+.tile .cd{color:#5cc8e6;font-size:11px;font-weight:bold}
 .tile .pk{font-size:11px;color:#cde;line-height:1.45;word-break:break-word}
 .tile .stake{font-size:12px;font-weight:bold;margin-top:2px}
 tr.evhi td{background:#1f3a24}
@@ -361,7 +366,7 @@ function abcPay(k, e, stake) {
   return pay;
 }
 
-function abcTile(k, v) {
+function abcTile(k, v, soon) {
   const e = v.e, picks = e.picks || [];
   const per = picks.length && v.stake ? Math.round(v.stake / picks.length) : 0;
   const pickLines = picks.map(p =>
@@ -383,26 +388,30 @@ function abcTile(k, v) {
   const stakeText = v.skip ? "賭け金 0円"
     : v.ended ? "賭け金 0円"
     : `${k === "B" && !e.result ? "賭け金目安" : "賭け金"} ${yen(v.stake)}${picks.length > 1 && per ? `<br><span class="cm">1点${yen(per)}</span>` : ""}`;
+  const cdMin = (ABC.date === todayStr() && hm(e.close) != null) ? hm(e.close) - nowMin() : null;
+  const cd = soon && cdMin != null ? `<div class="cd">${cdMin <= 0 ? "締切まもなく" : "締切まで約" + cdMin + "分"}</div>` : "";
+  const typeName = k === "A" ? "3連複" : "3連単";
   return `<div class="tile abc abc${k.toLowerCase()} ${cls} ${(e.place === SV && e.rno === SR) ? "sel" : ""}" data-v="${e.place}" data-r="${e.rno}">
+${soon ? `<div><span class="badge ${k.toLowerCase()}">${k}枠</span></div>` : ""}
 <div class="vn">${esc(e.place_name)}</div>
 <div class="rn">${e.rno}R</div>
-<div class="cl">締切 ${esc(e.close || "--:--")}</div>
+<div class="cl">締切 ${esc(e.close || "--:--")}</div>${cd}
+<div class="cf">${typeName}</div>
 <div class="cf">${k === "C" && e.featured != null ? "注目 " + e.featured + "<br>" : ""}合成 ${e.syn == null ? "-" : Number(e.syn).toFixed(1) + "倍"}</div>
 <div class="pk">${pickLines || "買い目なし"}</div>
 <div class="stake">${stakeText}</div>
 <div class="st">${st}</div></div>`;
 }
 
-function abcFrame(k, races, target) {
-  const meta = ABC_META[k];
+function abcViews(k, races, target) {
   const sorted = (races || []).slice().sort((a, b) =>
     (hm(a.start || a.close) ?? 9999) - (hm(b.start || b.close) ?? 9999) || (a.place || 0) - (b.place || 0) || a.rno - b.rno);
   let pnl = 0, ended = "", n = 0, h = 0, stakeSum = 0, paySum = 0, skipN = 0, buyN = 0;
   const views = sorted.map(e => {
     const skip = k === "C" && e.buy === false;
-    if (skip) { skipN++; return {e: e, skip: true, stake: 0, pay: 0}; }
+    if (skip) { skipN++; return {k: k, e: e, skip: true, stake: 0, pay: 0}; }
     buyN++;
-    if (ended) return {e: e, ended: ended, stake: 0, pay: 0};
+    if (ended) return {k: k, e: e, ended: ended, stake: 0, pay: 0};
     const stake = abcStake(k, e, pnl, target);
     const pay = abcPay(k, e, stake);
     if (e.result) {
@@ -412,8 +421,14 @@ function abcFrame(k, races, target) {
       if (pnl >= target) ended = "目標到達";
       else if (k === "B" && pnl <= -30000) ended = "損切り到達";
     }
-    return {e: e, stake: stake, pay: pay};
+    return {k: k, e: e, stake: stake, pay: pay};
   });
+  return {views: views, sorted: sorted, pnl: pnl, n: n, h: h, stakeSum: stakeSum, paySum: paySum, skipN: skipN, buyN: buyN};
+}
+
+function abcFrame(k, fv, target) {
+  const meta = ABC_META[k];
+  const {views, sorted, pnl, n, h, stakeSum, paySum, skipN, buyN} = fv;
   const settled = n
     ? `${n}R中${h}的中(${(h / n * 100).toFixed(0)}%) 回収率${stakeSum ? (paySum / stakeSum * 100).toFixed(0) : 0}%(投資${stakeSum.toLocaleString()}円→${paySum.toLocaleString()}円)`
     : "確定レースなし";
@@ -428,13 +443,27 @@ function abcFrame(k, races, target) {
 </div>`;
 }
 
+function abcSoonFrame(frameViews) {
+  const isToday = ABC.date === todayStr();
+  const upcoming = frameViews.flatMap(fv => fv.views)
+    .filter(v => !v.e.result && !v.ended)
+    .filter(v => !isToday || hm(v.e.close) == null || hm(v.e.close) > nowMin())
+    .sort((x, y) => (hm(x.e.close) ?? 9999) - (hm(y.e.close) ?? 9999) || x.k.localeCompare(y.k) || (x.e.place || 0) - (y.e.place || 0) || x.e.rno - y.e.rno);
+  return `<div class="frame soon">
+<h2>締切が近いレース ${upcoming.length}R</h2>
+<div class="sum">A/B/Cの未確定レースを締切順に表示。見送りも含みます。目標到達・損切りで終了した枠のレースは除きます。</div>
+<div class="row">${upcoming.map(v => abcTile(v.k, v, true)).join("") || '<span class="cm">締切が近い対象レースはありません</span>'}</div>
+</div>`;
+}
+
 function renderABC() {
   const sum = $("#abcsum"), body = $("#abcframes");
   if (!ABC || !ABC.frames) { sum.textContent = "A/B/Cデータがまだありません"; body.innerHTML = ""; return; }
   const target = ABC.target_yen || 10000;
   const gen = String(ABC.generated_at || "").replace("T", " ").slice(0, 16);
   sum.innerHTML = `${esc(ABC.date)} A/B/C生成 ${esc(gen)} ／ オッズは生成時点の値で、締切までに変わります。 <a href="betslip.html?date=${esc(ABC.date)}">投票用リスト →</a>`;
-  body.innerHTML = ["A", "B", "C"].map(k => abcFrame(k, ABC.frames[k] || [], target)).join("");
+  const fvs = ["A", "B", "C"].map(k => abcViews(k, ABC.frames[k] || [], target));
+  body.innerHTML = abcSoonFrame(fvs) + ["A", "B", "C"].map((k, i) => abcFrame(k, fvs[i], target)).join("");
 }
 
 function render() {
