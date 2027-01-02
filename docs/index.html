@@ -67,6 +67,12 @@ input[type=number]{width:72px;background:#111;color:#fff;border:1px solid #555;b
 <div class="top"><select id="day"></select><span id="upd" class="cm"></span><a href="verify.html">検証・設定ページ →</a> <a href="ev.html">期待値の検証 →</a></div>
 <div class="sum" id="sum"></div>
 
+<div class="frame shf" id="abcframe">
+  <h2>勝負レース A/B/C(各枠1日+10,000円目標)</h2>
+  <div class="sum" id="abcsum">読み込み中…</div>
+  <div id="abcbody"></div>
+</div>
+
 <div class="frame shf" id="shframe">
   <h2>勝負レース(期待値)</h2>
   <div class="evc">選定方式 <select id="evmode"><option value="0">買い目の期待値</option><option value="1">期待回収率+合成オッズ</option></select></div>
@@ -102,7 +108,7 @@ const yen = x => x == null ? "" : Number(x).toLocaleString() + "円";
 const nf = (x, d) => x == null ? "-" : Number(x).toFixed(d == null ? 0 : d);
 const PTS = {f: 5, t: 10, e3: 3, e4: 4, e5: 5};
 const TNAME = {f: "3連複5点", t: "3連単10点", e3: "2連単3点", e4: "2連単4点", e5: "2連単5点"};
-let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "";
+let INDEX = [], DAY = null, SV = null, SR = null, LAST = "", CUR = "", ABC = null;
 const CFG = Object.assign({type: "f", th: 0.5, hth2: 0.1}, JSON.parse(localStorage.getItem("cfg") || "null") || {});
 if (!TNAME[CFG.type]) CFG.type = "f";
 const EXN = () => (CFG.ex && [3, 4, 5].includes(CFG.ex.n)) ? CFG.ex.n : 3;
@@ -496,7 +502,26 @@ function pickDefault() {
   }
 }
 
+function renderABC() {
+  const sum = $("#abcsum"), body = $("#abcbody");
+  if (!ABC || !ABC.frames) { sum.textContent = "A/B/Cデータがまだありません"; body.innerHTML = ""; return; }
+  sum.textContent = ABC.date + " 生成 " + (ABC.generated_at || "") + " ／ 各枠とも+10,000円に届いたらその枠は終了。A・Cは均等買い(追い上げ無し)、Bだけ追い上げ。";
+  body.innerHTML = ["A", "B", "C"].map(k => {
+    const races = ABC.frames[k] || [];
+    const rows = races.map(e => {
+      const picks = e.picks.map(p =>
+        `${p.c.join("-")} ${p.odds == null ? "-" : p.odds + "倍"}${p.ev != null ? " EV" + p.ev.toFixed(2) : ""}${p.stake ? " " + p.stake.toLocaleString() + "円" : ""}`).join(" ／ ");
+      const res = e.result ? (e.result.hit ? ` <span class="hit">的中 払戻${e.result.pay.toLocaleString()}円</span>` : " ハズレ") : "";
+      const skip = k === "C" && e.buy === false ? " <b>見送り</b>" : "";
+      return `<tr><td>${esc(e.place_name)} ${e.rno}R<br><span class="cm">締切 ${esc(e.close || "")}</span></td><td>${picks}${res}${skip}</td><td>合成${e.syn == null ? "-" : e.syn + "倍"}<br>${e.stake_total ? e.stake_total.toLocaleString() + "円" : ""}</td></tr>`;
+    }).join("");
+    return `<h3>${k}枠 <span class="cm">${esc((ABC.rules || {})[k] || "")}</span></h3>` +
+      (races.length ? `<table><tr><th>レース</th><th>買い目</th><th>合成/賭け金</th></tr>${rows}</table>` : '<div class="cm">該当なし</div>');
+  }).join("") + '<div class="cm">B枠の賭け金はその日最初のレース想定。以降は (その日の負け+10,000)/(合成オッズ-1) を100円単位に切り上げ、各点均等(上限30,000円、1日損切り-30,000円)。オッズは生成時点の値で、締切までに変わります。</div>';
+}
+
 function render() {
+  renderABC();
   renderSummary();
   pickDefault();
   renderShobu();
@@ -511,11 +536,14 @@ async function loadDay(d, force) {
   const t = await jget("data/" + d + ".json");
   let ot = "{}";
   try { ot = await jget("data/odds/" + d + ".json"); } catch (e) {}
-  const all = t + "\n" + ot;
+  let at = "null";
+  try { at = await jget("data/abc/" + d + ".json"); } catch (e) {}
+  const all = t + "\n" + ot + "\n" + at;
   if (!force && all === LAST && d === CUR) return;
   if (document.activeElement && document.activeElement.tagName === "INPUT") return;
   LAST = all; CUR = d;
   DAY = JSON.parse(t);
+  try { ABC = JSON.parse(at); } catch (e) { ABC = null; }
   try { ODDS = JSON.parse(ot); } catch (e) { ODDS = {}; }
   render();
   $("#upd").textContent = "更新 " + new Date().toLocaleTimeString("ja-JP");
