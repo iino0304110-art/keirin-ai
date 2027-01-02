@@ -22,7 +22,9 @@ def main(day):
     cp = Path(f'odds/odds_{day}.csv.gz')
     local_json = json.loads((root / jp).read_text()) if (root / jp).exists() else {}
     local_csv = pd.read_csv(root / cp, encoding='utf-8-sig') if (root / cp).exists() else None
-    if not local_json and local_csv is None:
+    abc_path = Path(f'docs/data/abc/{day}.json')
+    local_abc = (root / abc_path).read_text() if (root / abc_path).exists() else None
+    if not local_json and local_csv is None and not local_abc:
         print('No local odds to publish', day, flush=True)
         return
     git('fetch', 'origin', 'main')
@@ -55,6 +57,11 @@ def main(day):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     merged.to_csv(dest, index=False, encoding='utf-8-sig', compression={'method': 'gzip', 'mtime': 0})
                     paths.append(str(cp))
+                if local_abc:
+                    dest = work / abc_path
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(local_abc, encoding='utf-8')
+                    paths.append(str(abc_path))
                 git('add', '--', *paths, cwd=work)
                 diff = subprocess.run(['git', 'diff', '--cached', '--quiet'], cwd=work)
                 if diff.returncode == 0:
