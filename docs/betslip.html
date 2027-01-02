@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>投票用リスト | 競輪分析AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:10px;background:#15171c;color:#e8e8e8;font-family:-apple-system,sans-serif;font-size:14px}
+h1{font-size:17px;margin:2px 0 8px}
+a{color:#6cd}
+button{font-size:13px;background:#20232a;color:#ddd;border:1px solid #555;border-radius:8px;padding:6px 10px}
+.cm{color:#9a9fb0;font-size:12px}
+.sum{font-size:13px;color:#ccd;margin:6px 0;line-height:1.7}
+.note{font-size:12px;color:#99a;margin-top:10px;line-height:1.6}
+.card{background:#1f2229;border:1px solid #444;border-radius:14px;padding:10px 12px;margin:8px 0;line-height:1.55}
+.card.a{border-color:#3fbf5a}.card.b{border-color:#d8e03a}.card.c{border-color:#e08a3a}
+.card.done{opacity:.55}
+.card.skip{opacity:.55;border-style:dashed}
+.badge{display:inline-block;font-weight:bold;border-radius:6px;padding:1px 8px;margin-right:6px;color:#111}
+.badge.a{background:#3fbf5a}.badge.b{background:#d8e03a}.badge.c{background:#e08a3a}
+.rn{font-size:16px;font-weight:bold}
+.pk{font-size:15px;margin:4px 0}
+.stake{font-weight:bold}
+.hit{color:#7df08e;font-weight:bold}
+.miss{color:#f08a8a}
+.wait{color:#e0b040}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+label.chk{display:flex;gap:6px;align-items:center;font-size:13px}
+input[type=checkbox]{width:20px;height:20px}
+</style>
+</head>
+<body>
+<h1>投票用リスト（A/B/C）</h1>
+<div><a href="index.html">← トップへ</a> <span class="cm" id="upd"></span></div>
+<div class="sum" id="sum">読み込み中…</div>
+<div id="list"></div>
+<div class="note">投票はネットケイリンで本人が入力してください（自動入力はしません）。オッズ・合成は生成時点の値で、締切までに変わります。B枠の金額は当日の確定収支から再計算した目安で、未確定レースの結果で変わります。目標+10,000円到達・損切り・見送りのレースは「買わない」と表示します。</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>\"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const yen = x => x == null ? "" : Number(x).toLocaleString() + "円";
+const signed = x => (x > 0 ? "+" : "") + Number(x).toLocaleString() + "円";
+const jst = () => new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Tokyo"}));
+const todayStr = () => { const d = jst(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const hm = t => { const m = String(t || "").match(/(\d+):(\d+)/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+const DATE = new URLSearchParams(location.search).get("date") || todayStr();
+const TYPE = {A: "3連複", B: "3連単", C: "3連単"};
+let ABC = null;
+
+function stakeOf(k, e, pnl, target) {
+  const picks = e.picks || [];
+  if (k !== "B" || e.syn == null || !(e.syn > 1) || !picks.length) {
+    return e.stake_total != null ? e.stake_total : picks.reduce((a, p) => a + (p.stake || 0), 0);
+  }
+  const need = (Math.max(0, -pnl) + target) / Math.max(e.syn - 1, 0.1);
+  let stake = Math.min(30000, Math.max(100 * picks.length, Math.ceil(need / 100) * 100));
+  let per = Math.ceil(stake / picks.length / 100) * 100;
+  if (per * picks.length > 30000) per = Math.max(100, Math.floor(30000 / picks.length / 100) * 100);
+  return per * picks.length;
+}
+function payOf(k, e, stake) {
+  if (!e.result) return 0;
+  const pay = e.result.pay || 0;
+  if (k === "B" && e.stake_total > 0 && stake !== e.stake_total) return Math.round(pay * stake / e.stake_total);
+  return pay;
+}
+
+// フレームごとに時系列で収支・終了判定を計算し、表示用ビューを返す
+function frameViews(k, races, target) {
+  const sorted = (races || []).slice().sort((a, b) =>
+    (hm(a.start || a.close) ?? 9999) - (hm(b.start || b.close) ?? 9999) || (a.place || 0) - (b.place || 0) || a.rno - b.rno);
+  let pnl = 0, ended = "";
+  const views = sorted.map(e => {
+    if (k === "C" && e.buy === false) return {k, e, skip: true, stake: 0, pay: 0};
+    if (ended) return {k, e, ended, stake: 0, pay: 0};
+    const stake = stakeOf(k, e, pnl, target);
+    const pay = payOf(k, e, stake);
+    if (e.result) {
+      pnl += pay - stake;
+      if (pnl >= target) ended = "目標到達";
+      else if (k === "B" && pnl <= -30000) ended = "損切り到達";
+    }
+    return {k, e, stake, pay};
+  });
+  return {views, pnl, ended};
+}
+
+function comboText(k, c) {
+  return (c || []).join(k === "A" ? "=" : "-");
+}
+function copyText(v) {
+  const e = v.e, picks = e.picks || [];
+  const per = picks.length && v.stake ? Math.round(v.stake / picks.length) : 0;
+  const parts = picks.map(p => comboText(v.k, p.c) + " " + yen(per || p.stake || 0));
+  return `${e.place_name}${e.rno}R ${TYPE[v.k]} ${parts.join(" / ")} 合計${yen(v.stake)}`;
+}
+function netkeirinUrl(e) {
+  const d = DATE.replace(/-/g, "");
+  const rid = d + String(e.place).padStart(2, "0") + String(e.rno).padStart(2, "0");
+  return "https://keirin.netkeiba.com/race/entry/?race_id=" + rid;
+}
+function countdown(e) {
+  if (DATE !== todayStr() || e.result) return "";
+  const c = hm(e.close); if (c == null) return "";
+  const d = jst(), now = d.getHours() * 60 + d.getMinutes();
+  const diff = c - now;
+  if (diff < 0) return " 締切済み";
+  if (diff === 0) return " 締切まもなく";
+  return ` 締切まで約${diff}分`;
+}
+function chkKey(v) { return "betslip:" + DATE + ":" + v.k + ":" + v.e.place + ":" + v.e.rno; }
+
+function card(v) {
+  const e = v.e, picks = e.picks || [];
+  const per = picks.length && v.stake ? Math.round(v.stake / picks.length) : 0;
+  const pickLines = picks.map(p =>
+    `${comboText(v.k, p.c)}　${yen(per || p.stake || 0)}<span class="cm">（${p.odds == null ? "-" : p.odds + "倍"}${p.ev != null ? " EV" + Number(p.ev).toFixed(2) : ""}）</span>`
+  ).join("<br>");
+  let st, cls = "";
+  if (v.skip) { cls = "skip"; st = `<span class="wait">見送り・買わない</span>`; }
+  else if (v.ended) { cls = "skip"; st = `<span class="wait">${v.ended}のため終了・買わない</span>`; }
+  else if (e.result) {
+    cls = "done";
+    st = e.result.hit ? `<span class="hit">的中 払戻${yen(v.pay)}</span>`
+      : `<span class="miss">ハズレ${e.result.order ? " " + e.result.order.join("-") : ""}</span>`;
+  } else {
+    st = `<span class="stake">合計 ${yen(v.stake)}</span>`;
+  }
+  const checked = localStorage.getItem(chkKey(v)) === "1" ? " checked" : "";
+  const buyable = !v.skip && !v.ended && !e.result;
+  return `<div class="card ${v.k.toLowerCase()} ${cls}">
+<div><span class="badge ${v.k.toLowerCase()}">${v.k}枠</span><span class="rn">${esc(e.place_name)} ${e.rno}R</span> ${TYPE[v.k]}　締切 ${esc(e.close || "--:--")}<span class="cm">${countdown(e)}</span></div>
+<div class="pk">${pickLines || "買い目なし"}</div>
+<div class="cm">合成 ${e.syn == null ? "-" : Number(e.syn).toFixed(1) + "倍"}${v.k === "C" && e.featured != null ? "／注目 " + e.featured : ""}</div>
+<div>${st}</div>
+<div class="row">
+${buyable ? `<label class="chk"><input type="checkbox" data-chk="${esc(chkKey(v))}"${checked}>入力済み</label>
+<button data-copy="${esc(copyText(v))}">買い目をコピー</button>` : ""}
+<a href="${netkeirinUrl(e)}" target="_blank" rel="noopener">ネットケイリンで開く →</a>
+</div></div>`;
+}
+
+function render() {
+  const sum = $("#sum"), list = $("#list");
+  if (!ABC || !ABC.frames) { sum.textContent = DATE + " のA/B/Cデータがまだありません"; list.innerHTML = ""; return; }
+  const target = ABC.target_yen || 10000;
+  const frames = ["A", "B", "C"].map(k => ({k, ...frameViews(k, ABC.frames[k] || [], target)}));
+  const all = frames.flatMap(f => f.views).sort((x, y) =>
+    (hm(x.e.close) ?? 9999) - (hm(y.e.close) ?? 9999) || x.k.localeCompare(y.k));
+  const upcoming = all.filter(v => !v.skip && !v.ended && !v.e.result);
+  const upStake = upcoming.reduce((a, v) => a + v.stake, 0);
+  const gen = String(ABC.generated_at || "").replace("T", " ").slice(0, 16);
+  sum.innerHTML = `${esc(ABC.date)} 生成 ${esc(gen)}<br>` +
+    frames.map(f => `${f.k}枠 当日収支 ${signed(f.pnl)}${f.ended ? "（" + f.ended + "・終了）" : ""}`).join(" ／ ") +
+    `<br>残り購入対象 ${upcoming.length}R・合計目安 ${yen(upStake)}`;
+  list.innerHTML = all.map(card).join("") || '<div class="cm">該当レースなし</div>';
+}
+
+async function load() {
+  try {
+    const r = await fetch("data/abc/" + DATE + ".json", {cache: "no-store"});
+    ABC = r.ok ? await r.json() : null;
+  } catch (e) { ABC = null; }
+  render();
+  $("#upd").textContent = "更新 " + new Date().toLocaleTimeString("ja-JP");
+}
+document.addEventListener("change", e => {
+  const c = e.target.closest("[data-chk]");
+  if (c) localStorage.setItem(c.dataset.chk, c.checked ? "1" : "0");
+});
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-copy]");
+  if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "コピー済み"; }
+  catch (err) { b.textContent = "コピー失敗"; }
+  setTimeout(() => { b.textContent = "買い目をコピー"; }, 1500);
+});
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>
