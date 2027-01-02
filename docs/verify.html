@@ -46,6 +46,11 @@ tr.pick,tr.pickh{cursor:pointer}
   </div>
 </div>
 
+<div class="box g">
+  <h2>勝負レース A/B/C の検証(各枠1日+10,000円目標)</h2>
+  <div id="abctable" class="cm">読み込み中…</div>
+</div>
+
 <div class="box p">
   <h2>点数別の的中・回収(1〜10点)</h2>
   <div class="cm">確率の高い順に、上位の点数だけを、各100円で買った場合です。全レースが対象で、各セルは「的中率 / 回収率」です。緑のセルは、回収率80%以上です。</div>
@@ -436,9 +441,31 @@ $("#exmode").onchange = e => { CFG.ex.mode = e.target.value; saveCfg(); renderEx
 $("#exlist").onchange = e => { CFG.ex.list = e.target.value; saveCfg(); renderEx(); };
 $("#vdays").onchange = async e => { CFG.vk.days = parseInt(e.target.value) || 30; saveCfg(); HIST = null; await loadHist(); };
 
+async function loadABC() {
+  const el = document.querySelector("#abctable");
+  try {
+    const d = JSON.parse(await jget("data/abc_verify.json"));
+    const yen = x => Number(x).toLocaleString() + "円";
+    const row = (name, f, s) => s ? `<tr><td>${name}<br><span class="cm">${f.period}</span></td><td>${s.races}R/${s.picks}点<br>的中${s.hit_rate}%</td><td>${s.roi}%</td><td>${yen(s.stake)}→${yen(s.pay)}<br><b>${s.pnl >= 0 ? "+" : ""}${yen(s.pnl)}</b></td><td>${s.days}日中 +${s.plus_days}/-${s.minus_days}<br>目標到達${s.target_days}日</td><td>最悪${yen(s.worst_day)}<br>最大賭け金${yen(s.max_stake)}<br>最大下落${yen(s.max_drawdown)}</td></tr>` : "";
+    let g = "<table><tr><th>枠・期間</th><th>レース/点数</th><th>回収率</th><th>投資→払戻/収支</th><th>日別</th><th>リスク</th></tr>";
+    for (const k of ["A", "B", "C"]) {
+      const f = d.frames[k];
+      g += row(f.label, f, f.spec);
+      if (f.flat100) g += row(k + "枠 参考:100円均等(目標停止なし)", f, f.flat100);
+      if (f.all_syn_spec) g += row(k + "枠 参考:合成制限なし", f, f.all_syn_spec);
+    }
+    g += "</table>";
+    g += `<div class="cm">係数バージョン: ${d.config_version}。${d.note}</div>`;
+    el.innerHTML = g;
+  } catch (e) {
+    el.textContent = "A/B/C検証データがまだありません";
+  }
+}
+
 async function init() {
   saveCfg();
   INDEX = JSON.parse(await jget("data/index.json"));
+  loadABC();
   loadImp();
   await loadHist();
 }
