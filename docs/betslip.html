@@ -17,6 +17,7 @@ button{font-size:13px;background:#20232a;color:#ddd;border:1px solid #555;border
 .card.a{border-color:#3fbf5a}.card.b{border-color:#d8e03a}.card.c{border-color:#e08a3a}
 .card.done{opacity:.55}
 .card.skip{opacity:.55;border-style:dashed}
+.orig{color:#9a9fb0;text-decoration:line-through;font-size:13px;margin:2px 0}
 .badge{display:inline-block;font-weight:bold;border-radius:6px;padding:1px 8px;margin-right:6px;color:#111}
 .badge.a{background:#3fbf5a}.badge.b{background:#d8e03a}.badge.c{background:#e08a3a}
 .rn{font-size:16px;font-weight:bold}
@@ -77,6 +78,7 @@ function frameViews(k, races, target) {
     (hm(a.start || a.close) ?? 9999) - (hm(b.start || b.close) ?? 9999) || (a.place || 0) - (b.place || 0) || a.rno - b.rno);
   let pnl = 0, ended = "";
   const views = sorted.map(e => {
+    if (e.removed) return {k, e, removed: true, stake: 0, pay: 0};
     if (k === "C" && e.buy === false) return {k, e, skip: true, stake: 0, pay: 0};
     if (ended) return {k, e, ended, stake: 0, pay: 0};
     const stake = stakeOf(k, e, pnl, target);
@@ -116,6 +118,12 @@ function countdown(e) {
 }
 function chkKey(v) { return "betslip:" + DATE + ":" + v.k + ":" + v.e.place + ":" + v.e.rno; }
 
+function origLine(v) {
+  const e = v.e;
+  if (!e.original || !(e.changed || e.removed)) return "";
+  const txt = (e.original.picks || []).map(p => comboText(v.k, p.c)).join(" / ");
+  return `<div class="orig">元：${esc(txt)} 合計${yen(e.original.stake_total || 0)}</div>`;
+}
 function card(v) {
   const e = v.e, picks = e.picks || [];
   const per = picks.length && v.stake ? Math.round(v.stake / picks.length) : 0;
@@ -123,7 +131,8 @@ function card(v) {
     `${comboText(v.k, p.c)}　${yen(per || p.stake || 0)}<span class="cm">（${p.odds == null ? "-" : p.odds + "倍"}${p.ev != null ? " EV" + Number(p.ev).toFixed(2) : ""}）</span>`
   ).join("<br>");
   let st, cls = "";
-  if (v.skip) { cls = "skip"; st = `<span class="wait">見送り・買わない</span>`; }
+  if (v.removed) { cls = "skip"; st = `<span class="wait">買い目が消えました・買わない</span>`; }
+  else if (v.skip) { cls = "skip"; st = `<span class="wait">見送り・買わない</span>`; }
   else if (v.ended) { cls = "skip"; st = `<span class="wait">${v.ended}のため終了・買わない</span>`; }
   else if (e.result) {
     cls = "done";
@@ -133,10 +142,10 @@ function card(v) {
     st = `<span class="stake">合計 ${yen(v.stake)}</span>`;
   }
   const checked = localStorage.getItem(chkKey(v)) === "1" ? " checked" : "";
-  const buyable = !v.skip && !v.ended && !e.result;
+  const buyable = !v.skip && !v.ended && !v.removed && !e.result;
   return `<div class="card ${v.k.toLowerCase()} ${cls}">
 <div><span class="badge ${v.k.toLowerCase()}">${v.k}枠</span><span class="rn">${esc(e.place_name)} ${e.rno}R</span> ${TYPE[v.k]}　締切 ${esc(e.close || "--:--")}<span class="cm">${countdown(e)}</span></div>
-<div class="pk">${pickLines || "買い目なし"}</div>
+<div class="pk">${v.removed ? "現在の買い目なし" : (pickLines || "買い目なし")}</div>${origLine(v)}
 <div class="cm">合成 ${e.syn == null ? "-" : Number(e.syn).toFixed(1) + "倍"}${v.k === "C" && e.featured != null ? "／注目 " + e.featured : ""}</div>
 <div>${st}</div>
 <div class="row">
@@ -152,7 +161,7 @@ function render() {
   const target = ABC.target_yen || 10000;
   const frames = ["A", "B", "C"].map(k => ({k, ...frameViews(k, ABC.frames[k] || [], target)}));
   const all = frames.flatMap(f => f.views);
-  const upcoming = all.filter(v => !v.skip && !v.ended && !v.e.result);
+  const upcoming = all.filter(v => !v.skip && !v.ended && !v.removed && !v.e.result);
   const upStake = upcoming.reduce((a, v) => a + v.stake, 0);
   const gen = String(ABC.generated_at || "").replace("T", " ").slice(0, 16);
   sum.innerHTML = `${esc(ABC.date)} 生成 ${esc(gen)}<br>` +
