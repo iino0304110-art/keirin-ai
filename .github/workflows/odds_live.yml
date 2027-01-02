@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "7 23,2,5,8,11,13 * * *"
   workflow_dispatch:
+    inputs:
+      recover:
+        description: "当日分を再取得する（締切前の過去時点は復元できません）"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,68 +25,61 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      RECOVER: ${{ inputs.recover || false }}
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          ref: main
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
       - name: Install
         run: pip install pandas numpy scikit-learn requests beautifulsoup4 lxml
-
       - name: Live loop
+        shell: bash
         run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-
-          DAY=$(TZ=Asia/Tokyo date +%F)
+          set -euo pipefail
+          export DAY=$(TZ=Asia/Tokyo date +%F)
           START=$(date +%s)
-          END=$(TZ=Asia/Tokyo date -d "$DAY 00:10 +1 day" +%s)
-          HS=$(TZ=Asia/Tokyo date -d "$DAY 08:30" +%s)
           LAST_PUSH=0
           LAST_HITS=0
-          LAST_CSV=$START
-
-          push_all() {
-            git commit -m "odds live $(TZ=Asia/Tokyo date +%H:%M)" || true
-            for i in 1 2 3; do
-              git pull --rebase --autostash && git push && break
-              sleep 5
-            done
-          }
-
-          while true; do
+          if [ "$RECOVER" = "true" ]; then
+            python fetch_odds.py "$DAY" force refresh
+            python publish_live_odds.py "$DAY"
+          fi
+          while [ "$(TZ=Asia/Tokyo date +%F)" = "$DAY" ]; do
             T0=$(date +%s)
-            if (( T0 >= END )); then break; fi
-            if (( T0 - START >= 20700 )); then break; fi
-
-            python fetch_odds.py "$DAY" || true
-
-            if (( T0 >= HS && T0 - LAST_HITS >= 120 )); then
-              RUN=$(gh run list --workflow hits.yml --status in_progress --json databaseId --jq length 2>/dev/null || echo 0)
-              QUE=$(gh run list --workflow hits.yml --status queued --json databaseId --jq length 2>/dev/null || echo 0)
-              if [ "${RUN:-0}" = "0" ] && [ "${QUE:-0}" = "0" ]; then
-                gh workflow run hits.yml --ref main -f date="$DAY" || true
+            if (( T0 - START >= 19800 )); then break; fi
+            if ! python fetch_odds.py "$DAY"; then
+              echo "::warning::Odds fetch failed; retaining existing data"
+            fi
+            if (( T0 - LAST_PUSH >= 300 )); then
+              python publish_live_odds.py "$DAY"
+              LAST_PUSH=$T0
+            fi
+            if (( T0 - LAST_HITS >= 120 )); then
+              if RUNS=$(gh run list --workflow hits.yml --limit 30 --json status --jq '[.[] | select(.status != "completed")] | length'); then
+                if [ "$RUNS" = "0" ]; then
+                  gh workflow run hits.yml --ref main -f date="$DAY" || echo "::warning::Could not dispatch hits"
+                fi
+              else
+                echo "::warning::Could not check hits status"
               fi
               LAST_HITS=$T0
             fi
-
-            if (( T0 - LAST_PUSH >= 300 )); then
-              python build_site_odds.py || true
-              git add docs/data/odds
-              if (( T0 - LAST_CSV >= 3600 )); then
-                git add odds
-                LAST_CSV=$T0
-              fi
-              if ! git diff --cached --quiet; then push_all; fi
-              LAST_PUSH=$T0
-            fi
-
             EL=$(( $(date +%s) - T0 ))
             if (( EL < 30 )); then sleep $((30 - EL)); fi
           done
-
-          python build_site_odds.py || true
-          git add docs/data/odds odds
-          if ! git diff --cached --quiet; then push_all; fi
+          python publish_live_odds.py "$DAY"
+      - name: Preserve local odds
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-odds-${{ github.run_id }}
+          path: |
+            odds/odds_*.csv.gz
+            docs/data/odds/*.json
+          retention-days: 3
+          if-no-files-found: warn
