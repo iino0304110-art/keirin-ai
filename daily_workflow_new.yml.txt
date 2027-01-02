@@ -1,0 +1,80 @@
+name: daily
+
+on:
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: pip install pandas numpy scipy scikit-learn requests beautifulsoup4 lxml
+
+      - name: Set dates (JST)
+        run: |
+          echo "TODAY=$(TZ=Asia/Tokyo date +%F)" >> $GITHUB_ENV
+          echo "YESTERDAY=$(TZ=Asia/Tokyo date -d yesterday +%F)" >> $GITHUB_ENV
+
+      - name: Fetch results (yesterday)
+        continue-on-error: true
+        run: python fetch_results.py "$YESTERDAY" "$YESTERDAY"
+
+      - name: Fetch lines (yesterday)
+        continue-on-error: true
+        run: python fetch_lines.py "$YESTERDAY" "$YESTERDAY"
+
+      - name: Fetch payouts (yesterday)
+        continue-on-error: true
+        run: python fetch_payouts_live.py "$YESTERDAY"
+
+      - name: Fetch cards (today)
+        continue-on-error: true
+        run: python fetch_cards.py "$TODAY" "$TODAY"
+
+      - name: Make site data
+        run: python make_site_data.py
+
+      - name: Refresh yesterday odds (final)
+        continue-on-error: true
+        run: python fetch_odds.py "$YESTERDAY" refresh
+
+      - name: Rebuild site odds
+        continue-on-error: true
+        run: python build_site_odds.py
+
+      - name: Rebuild EV report
+        continue-on-error: true
+        run: python build_ev_report.py
+
+      - name: Refit ABC coefficients (daily expanding)
+        continue-on-error: true
+        run: python refit_abc.py
+
+      - name: Build ABC picks
+        continue-on-error: true
+        run: python build_abc.py "$TODAY" "$YESTERDAY"
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A data lines payouts cards docs odds abc_config.json
+          git diff --cached --quiet || git commit -m "daily update $TODAY"
+          git pull --rebase
+          git push
