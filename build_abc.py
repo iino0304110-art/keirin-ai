@@ -11,6 +11,7 @@
 係数・パラメータは abc_config.json の1か所で管理する(再計算後に差し替え可能)。
 入力が欠けたレースはスキップする(fail-soft)。ポアロ取得失敗時はC枠を空にする。
 """
+import copy
 import csv
 import gzip
 import json
@@ -188,6 +189,68 @@ def with_result(entry, race, kind):
     return entry
 
 
+
+def _snapshot(entry, seen_at):
+    return {"picks": copy.deepcopy(entry.get("picks") or []),
+            "stake_total": entry.get("stake_total"),
+            "syn": entry.get("syn"),
+            "first_seen_at": seen_at}
+
+
+def _pick_sig(entry):
+    return ([(tuple(p.get("c") or []), p.get("stake")) for p in entry.get("picks") or []],
+            entry.get("stake_total"))
+
+
+def merge_original(frames, dest_path, generated_at, day_races=None):
+    """前回生成分と比べて、最初に出た買い目(original)を残す。
+
+    - 既存レース: original は最古のものを引き継ぎ、買い目/金額が変われば changed=True
+    - 新規レース: original = 今回の買い目 (first_seen_at=今回)
+    - 消えた未確定レース: removed=True で残す (original付き)
+    既存ファイルが無い/壊れている場合はそのまま (fail-soft)。
+    """
+    try:
+        old = json.load(open(dest_path, encoding="utf-8"))
+        old_frames = old.get("frames") or {}
+        old_gen = old.get("generated_at") or generated_at
+    except Exception:
+        old_frames, old_gen = {}, generated_at
+    for k, races in frames.items():
+        old_map = {(e.get("place"), e.get("rno")): e for e in old_frames.get(k) or []}
+        seen = set()
+        for e in races:
+            key = (e.get("place"), e.get("rno"))
+            seen.add(key)
+            prev = old_map.get(key)
+            if prev is None:
+                e["original"] = _snapshot(e, generated_at)
+                e["changed"] = False
+            else:
+                orig = prev.get("original") or _snapshot(prev, old_gen)
+                e["original"] = orig
+                orig_entry = {"picks": orig.get("picks") or [],
+                              "stake_total": orig.get("stake_total")}
+                e["changed"] = _pick_sig(e) != _pick_sig(orig_entry)
+        day_map = {(r.get("place"), r.get("rno")): r for r in day_races or []}
+        for key, prev in old_map.items():
+            if key in seen or prev.get("result"):
+                continue
+            kept = copy.deepcopy(prev)
+            race = day_map.get(key)
+            if race is not None and race.get("result"):
+                # 結果が出ていれば確定として残す (元の買い目で判定)
+                with_result(kept, race, "fuku" if k == "A" else "tan")
+                kept.pop("removed", None)
+            else:
+                kept["removed"] = True
+            if not kept.get("original"):
+                kept["original"] = _snapshot(prev, old_gen)
+            races.append(kept)
+        races.sort(key=lambda e: (e.get("close") or "99:99", e["place"], e["rno"]))
+    return frames
+
+
 def build(date):
     site_path = os.path.join(ROOT, "docs", "data", f"{date}.json")
     if not os.path.exists(site_path):
@@ -286,6 +349,7 @@ def build(date):
            "frames": frames}
     dest_dir = os.path.join(ROOT, "docs", "data", "abc")
     os.makedirs(dest_dir, exist_ok=True)
+    merge_original(frames, os.path.join(dest_dir, f"{date}.json"), out["generated_at"], day.get("races"))
     with open(os.path.join(dest_dir, f"{date}.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     dates = sorted(fn[:-5] for fn in os.listdir(dest_dir)
